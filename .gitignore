@@ -1,0 +1,12 @@
+# Dependencias y estado local del servidor
+server/node_modules/
+server/.chromium_ok
+server/.use_chrome
+
+# Capturas temporales y logs
+*.log
+html-to-figma_*.json
+
+# Archivos del sistema operativo
+.DS_Store
+Thumbs.db

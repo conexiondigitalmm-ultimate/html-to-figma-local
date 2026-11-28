@@ -1,0 +1,34 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+body{font:13px system-ui,sans-serif;width:300px;margin:0;padding:14px;color:#222}
+h1{font-size:14px;margin:0 0 10px;display:flex;align-items:center;gap:8px}
+h1 img{width:28px;height:28px;border-radius:7px}
+fieldset{border:1px solid #ddd;border-radius:8px;margin:0 0 10px;padding:6px 10px}
+legend{font-weight:600;padding:0 4px}
+label{display:block;margin:4px 0}
+button{width:100%;padding:9px;border:0;border-radius:8px;font-weight:600;cursor:pointer;margin-top:6px;font-size:13px}
+#full{background:#0d99ff;color:#fff}
+#sel{background:#f5c518;color:#222}
+#msg{margin-top:8px;color:#555;min-height:16px;font-size:12px}
+</style></head>
+<body>
+<h1><img src="icons/icon-48.png" alt="">HTML to Figma (local)</h1>
+<fieldset><legend>Viewports</legend>
+  <label><input type="checkbox" class="vp" value="current" checked> Ancho actual del navegador</label>
+  <label><input type="checkbox" class="vp" value="1920"> 1920 px</label>
+  <label><input type="checkbox" class="vp" value="1440"> 1440 px</label>
+  <label><input type="checkbox" class="vp" value="1024"> 1024 px</label>
+  <label><input type="checkbox" class="vp" value="768"> 768 px</label>
+  <label><input type="checkbox" class="vp" value="390"> 390 px</label>
+</fieldset>
+<fieldset><legend>Tema</legend>
+  <label><input type="checkbox" class="th" value="current" checked> Tema del navegador</label>
+  <label><input type="checkbox" class="th" value="light"> Claro</label>
+  <label><input type="checkbox" class="th" value="dark"> Oscuro</label>
+</fieldset>
+<button id="full">Capturar página completa</button>
+<button id="sel">Capturar selección (elige un elemento)</button>
+<div id="msg"></div>
+<script src="popup.js"></script>
+</body></html>
