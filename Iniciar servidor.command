@@ -27,6 +27,14 @@ if [ ! -f .chromium_ok ] && [ ! -f .use_chrome ]; then
 fi
 [ -f .use_chrome ] && export H2F_CHANNEL=chrome
 
+# Si había una instancia previa en el puerto, la cerramos automáticamente
+P=${PORT:-3939}
+OLD_PIDS=$(lsof -ti tcp:"$P" 2>/dev/null)
+if [ -n "$OLD_PIDS" ]; then
+  kill $OLD_PIDS 2>/dev/null
+  sleep 0.5
+fi
+
 clear
 echo "════════════════════════════════════════════"
 echo "  HTML to Figma — servidor local"

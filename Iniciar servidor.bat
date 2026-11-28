@@ -28,6 +28,8 @@ if not exist .chromium_ok if not exist .use_chrome (
 )
 if exist .use_chrome set H2F_CHANNEL=chrome
 
+for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":3939 " ^| findstr "LISTENING"') do taskkill /F /PID %%a >nul 2>nul
+
 cls
 echo ============================================
 echo   HTML to Figma - servidor local
