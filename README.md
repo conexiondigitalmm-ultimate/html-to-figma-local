@@ -9,11 +9,11 @@ Importa cualquier página web directamente a **Figma Desktop** como capas editab
 
 ## Estructura del proyecto
 
-- `figma-plugin/` → Plugin para **Figma Desktop** (pestañas **Desde URL** y **Archivo .json**).
-- `server/` → Servidor local en Node.js + Playwright que abre las URLs y devuelve la captura al plugin.
-- `extension/` → Extensión de Chrome (alternativa ideal para páginas con inicio de sesión o detrás de login).
-- `Iniciar servidor.command` (Mac) / `Iniciar servidor.bat` (Windows) → Lanzadores de doble clic para el servidor local.
-- `PRD-MANUAL.md` → Manual completo y documento de producto (PRD).
+- `figma-plugin/` → Plugin para **Figma Desktop** (pestañas **Desde URL** y **Archivo .json**, idioma **ES/EN**, **modo oscuro/claro**, iconos lineales y progreso circular con `%`).
+- `server/` → Servidor local en Node.js + Playwright que abre las webs, revela animaciones de scroll, captura iconos de fuentes web y devuelve el resultado al plugin.
+- `extension/` → Extensión de Chrome v2.0 (alternativa ideal para páginas con inicio de sesión o selección de un elemento puntual, también con **ES/EN**, **modo oscuro/claro** y progreso circular).
+- `Iniciar servidor.command` (Mac) / `Iniciar servidor.bat` (Windows) → Lanzadores de doble clic para el servidor local (liberan automáticamente el puerto `3939` si había una instancia previa).
+- `PRD-MANUAL.md` y `MANUAL-HTML-to-Figma.pdf` → Manual completo y documento de producto (PRD).
 - `LICENSE` → Licencia de uso no comercial.
 
 ---
@@ -65,13 +65,13 @@ Importa cualquier página web directamente a **Figma Desktop** como capas editab
 ## Límites conocidos
 
 ### Límites técnicos
-- **CSS no soportado en esta versión:** pseudo-elementos `::before` y `::after`, transformaciones (`rotate`, `scale`, `skew`), `filter` / `backdrop-filter`, `mix-blend-mode`, `text-shadow` y `background-clip: text`.
+- **CSS no soportado en esta versión:** pseudo-elementos `::before` / `::after` decorativos o de texto *(los **iconos de fuentes web** como Font Awesome, Flaticon, ElementsKit o Elementor Icons en `::before`/`::after` **sí se capturan** automáticamente como PNG transparente a 3×)*, transformaciones (`rotate`, `scale`, `skew`), `filter` / `backdrop-filter`, `mix-blend-mode`, `text-shadow` y `background-clip: text`.
 - **Estructura de capas:** se importa con **posicionamiento absoluto** fiel al píxel (Auto Layout aún no está implementado).
 - **Fuentes tipográficas:** si la web usa una fuente que no está instalada en tu equipo/Figma, el plugin la sustituye automáticamente por **Inter** y te avisa al finalizar.
 - **SVGs externos:** etiquetas `<use href>` que apunten a sprites externos no se resuelven.
 - **Protecciones anti-bot (Cloudflare, CAPTCHA, etc.):** pueden bloquear al servidor local en modo headless. En esos casos usa `HEADFUL=1` o captura la página desde tu navegador con la extensión de Chrome (Opción B).
 - **Páginas con inicio de sesión:** el servidor local abre una sesión limpia sin tus cookies; para páginas privadas usa la extensión de Chrome (Opción B).
-- **Privacidad y seguridad:** el servidor solo escucha en `127.0.0.1` (tu propia máquina) y rechaza peticiones provenientes de sitios web externos.
+- **Privacidad y seguridad:** el servidor solo escucha en `127.0.0.1` (tu propia máquina) y rechaza peticiones provenientes de sitios web externos. Si abres `http://localhost:3939` en el navegador verás una página confirmando que el servidor está activo.
 
 ### Límites de licencia y uso
 - **Descarga libre y código abierto** para uso personal, educativo y aprendizaje.

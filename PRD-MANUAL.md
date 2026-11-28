@@ -36,13 +36,13 @@ flowchart LR
 ### Componentes
 1. **`figma-plugin/` (Plugin de Figma Desktop)**
    - `manifest.json`: declara el plugin y habilita `devAllowedDomains: ["http://localhost:3939"]`.
-   - `ui.html`: interfaz con indicador de estado del servidor en tiempo real (`/ping`), pestaña **Desde URL** (múltiples URLs, viewports, temas y opción de cerrar cookies) y pestaña **Archivo .json**.
-   - `code.js`: traduce el JSON recibido a nodos nativos de Figma (`FrameNode`, `TextNode`, `createNodeFromSvg`, `createImage`), resuelve fuentes con fallback a `Inter` y posiciona cada importación a la derecha de la anterior.
+   - `ui.html`: interfaz amplia (`460 × 640 px`) con selector de idioma **ES / EN**, **modo oscuro / claro**, iconos lineales SVG, indicador de estado del servidor en tiempo real (`/ping`), pestañas **Desde URL** y **Archivo .json**, y **animación circular de progreso con `%`** durante la importación.
+   - `code.js`: traduce el JSON recibido a nodos nativos de Figma (`FrameNode`, `TextNode`, `createNodeFromSvg`, `createImage`), emite progreso por frame, resuelve fuentes con fallback a `Inter` y posiciona cada importación a la derecha de la anterior.
 2. **`server/` (Servidor Local Node.js + Playwright)**
-   - `server.js`: servidor HTTP local en `127.0.0.1:3939` con validación de origen (`Origin`), endpoints `GET /ping` y `POST /capture`, cierre automático de banners de cookies y descarga de imágenes desde Node para evitar bloqueos CORS.
-   - `capture.js`: script inyectado en la página que recorre el DOM (incluyendo `Shadow DOM` y `<slot>`), calcula estilos computados, posiciones exactas de texto (`Range.getClientRects()`), gradientes, bordes individuales, sombras, SVGs e imágenes (convirtiendo WebP/AVIF a PNG de hasta 4096 px).
-3. **`extension/` (Extensión de Chrome — Manifest V3)**
-   - Permite capturar páginas que requieren autenticación o un elemento puntual con selector visual, exportando un archivo `.json` compatible con el plugin de Figma.
+   - `server.js`: servidor HTTP local en `127.0.0.1:3939` con validación de origen (`Origin`), página de estado en `GET /`, endpoints `GET /ping` y `POST /capture`, recarga automática de `capture.js`, cierre automático de banners de cookies y descarga de imágenes desde Node para evitar bloqueos CORS.
+   - `capture.js`: script inyectado en la página que realiza scroll instantáneo completo, revela elementos ocultos por animaciones de scroll (`.elementor-invisible`, `[data-aos]`, `.wow`, Web Animations), fuerza la carga de imágenes `lazy`, propaga `z-index` para menús/headers, rasteriza iconos de fuentes web (`::before`/`::after` de Font Awesome, Flaticon, ElementsKit, Elementor Icons, etc.) a PNG 3× transparente, y extrae DOM, `Shadow DOM`, textos, gradientes, bordes, sombras, SVGs e imágenes (hasta 4096 px).
+3. **`extension/` (Extensión de Chrome v2.0 — Manifest V3)**
+   - Permite capturar páginas que requieren autenticación o un elemento puntual con selector visual, exportando un `.json` compatible con el plugin de Figma. Incluye también **ES / EN**, **modo oscuro / claro**, iconos lineales SVG y **progreso circular con `%`**.
 
 ---
 
@@ -103,7 +103,7 @@ flowchart LR
 ## 5. Límites del producto
 
 ### Límites técnicos actuales
-1. **Propiedades CSS no soportadas:** `::before` y `::after`, `transform` (`rotate`, `scale`, `skew`), `filter` / `backdrop-filter`, `mix-blend-mode`, `text-shadow` y `background-clip: text`.
+1. **Propiedades CSS no soportadas:** pseudo-elementos `::before` y `::after` decorativos o de texto *(los **iconos de fuentes web** como Font Awesome, Flaticon, ElementsKit o Elementor Icons en `::before`/`::after` **sí se capturan** automáticamente como PNG transparente a 3×)*, `transform` (`rotate`, `scale`, `skew`), `filter` / `backdrop-filter`, `mix-blend-mode`, `text-shadow` y `background-clip: text`.
 2. **Sin Auto Layout:** todas las capas se generan con posicionamiento absoluto (`x`, `y`) fiel al píxel.
 3. **Texto mixto inline:** párrafos con estilos distintos dentro de la misma línea (`<span>`, `<a>` con otro color/peso) se dividen en nodos de texto separados.
 4. **SVGs con referencias externas:** `<use href="...">` que apunten a archivos externos no se resuelven.
@@ -119,7 +119,7 @@ flowchart LR
 ---
 
 ## 6. Roadmap sugerido (futuras mejoras)
-- Soporte de pseudo-elementos `::before` / `::after`.
+- Soporte de pseudo-elementos `::before` / `::after` decorativos (formas y fondos).
 - Soporte de `transform` (rotación) y `backdrop-filter` (blur de fondo).
 - Detección heurística de **Auto Layout** para contenedores Flex y Grid.
 - Fusión de nodos de texto inline en un único `TextNode` con rangos de estilo.
