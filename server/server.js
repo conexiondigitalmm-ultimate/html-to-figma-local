@@ -7,7 +7,7 @@ const PORT = Number(process.env.PORT) || 3939;
 const HOST = '127.0.0.1';
 const HEADFUL = process.env.HEADFUL === '1' || process.env.HEADFUL === 'true';
 const CHANNEL = process.env.H2F_CHANNEL || '';
-const CAPTURE_SCRIPT = fs.readFileSync(path.join(__dirname, 'capture.js'), 'utf8');
+const CAPTURE_PATH = path.join(__dirname, 'capture.js');
 
 const USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -155,7 +155,7 @@ async function captureUrl({ url, viewports = [1440], themes = ['light'], closeCo
     await page.waitForTimeout(800);
 
     if (closeCookies) await tryCloseCookies(page);
-    await page.addScriptTag({ content: CAPTURE_SCRIPT });
+    await page.addScriptTag({ content: fs.readFileSync(CAPTURE_PATH, 'utf8') });
 
     for (const v of vps) {
       await page.setViewportSize({ width: v, height: 900 });

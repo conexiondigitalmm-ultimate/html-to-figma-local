@@ -1,4 +1,4 @@
-figma.showUI(__html__, { width: 380, height: 520 });
+figma.showUI(__html__, { width: 460, height: 640 });
 
 const fontCache = {};
 const missingFonts = new Set();
@@ -178,8 +178,9 @@ async function importFrames(frames, images, zoom = true) {
   let startX = 0;
   figma.currentPage.children.forEach(c => { startX = Math.max(startX, c.x + c.width + 100); });
   const created = [];
-  for (const fr of frames) {
-    figma.ui.postMessage({ type: 'progress', text: 'Creando: ' + fr.name });
+  for (let i = 0; i < frames.length; i++) {
+    const fr = frames[i];
+    figma.ui.postMessage({ type: 'progress', current: i + 1, total: frames.length, text: fr.name });
     const node = await build(fr.root, figma.currentPage, { x: fr.root.x, y: fr.root.y });
     node.name = fr.name;
     node.x = startX; node.y = 0;
