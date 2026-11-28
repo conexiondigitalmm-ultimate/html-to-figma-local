@@ -14,7 +14,9 @@
   const cx = cv.getContext('2d', { willReadFrequently: true });
 
   function parseColor(str) {
-    if (!str || str === 'transparent') return null;
+    if (!str) return null;
+    str = str.trim();
+    if (!str || str === 'transparent' || str === 'none') return null;
     let r, g, b, a = 1;
     const m = str.match(/^rgba?\(([^)]+)\)$/);
     if (m) {
@@ -23,8 +25,9 @@
       [r, g, b] = p;
       if (raw.length > 3) a = raw[3].endsWith('%') ? p[3] / 100 : (p[3] > 1 ? p[3] / 100 : p[3]);
     } else {
+      if (typeof CSS !== 'undefined' && CSS.supports && !CSS.supports('color', str)) return null;
       cx.clearRect(0, 0, 1, 1);
-      cx.fillStyle = '#000';
+      cx.fillStyle = 'rgba(0,0,0,0)';
       cx.fillStyle = str;
       cx.fillRect(0, 0, 1, 1);
       const d = cx.getImageData(0, 0, 1, 1).data;
@@ -76,10 +79,12 @@
       (kind === 'radial' && /^(circle|ellipse|closest|farthest|at\s)/.test(first));
     if (isCfg) { parts.shift(); if (kind === 'linear') angle = cssAngle(first); }
     const stops = parts.map(p => {
-      const mm = p.match(/^(.*?)(?:\s+(-?[\d.]+)%)?$/);
-      return { color: parseColor(mm[1]), pos: mm[2] !== undefined ? parseFloat(mm[2]) / 100 : null };
+      const mm = p.match(/^(.*?)(?:\s+(-?[\d.]+)(%|px|em|rem))?(?:\s+(-?[\d.]+)(%|px|em|rem))?$/);
+      const colStr = (mm ? mm[1] : p).trim();
+      const pos = mm && mm[2] !== undefined && mm[3] === '%' ? parseFloat(mm[2]) / 100 : null;
+      return { color: parseColor(colStr), pos };
     });
-    if (stops.length < 2) return null;
+    if (stops.length < 2 || stops.every(s => !s.color)) return null;
     if (stops[0].pos == null) stops[0].pos = 0;
     if (stops[stops.length - 1].pos == null) stops[stops.length - 1].pos = 1;
     let i = 0;
@@ -273,6 +278,75 @@
     } catch (e) { return text; }
   }
 
+  // ---------- iconos por fuente (::before / ::after) ----------
+  const ICON_FONT_RX = /awesome|icon|icomoon|flaticon|dashicons|material|feather|remix|tabler|lucide|bootstrap|elementskit|eicons|themify|line-awesome|etmodules|eleganticons|ionicon|fa-/i;
+
+  function unquoteCssContent(c) {
+    if (!c || c === 'none' || c === 'normal' || c === '""' || c === "''") return '';
+    if ((c.startsWith('"') && c.endsWith('"')) || (c.startsWith("'") && c.endsWith("'"))) {
+      try { return JSON.parse('"' + c.slice(1, -1).replace(/\\"/g, '"').replace(/"/g, '\\"') + '"'); }
+      catch (e) { return c.slice(1, -1); }
+    }
+    return '';
+  }
+
+  function isIconGlyph(text, fontFamily) {
+    if (!text || text.length > 3) return false;
+    const code = text.codePointAt(0) || 0;
+    if (code >= 0xE000 && code <= 0xF8FF) return true; // Private Use Area (FA, Flaticon, ElementsKit, etc.)
+    if (ICON_FONT_RX.test(fontFamily || '')) return true;
+    return false;
+  }
+
+  function rasterizeIcon(text, pcs, w, h) {
+    const scale = 3;
+    const fs = px(pcs.fontSize) || Math.min(w, h) || 16;
+    const cw = Math.max(Math.ceil(w || fs), Math.ceil(fs));
+    const ch = Math.max(Math.ceil(h || fs), Math.ceil(fs));
+    const c = document.createElement('canvas');
+    c.width = Math.min(4096, Math.max(1, cw * scale));
+    c.height = Math.min(4096, Math.max(1, ch * scale));
+    const ctx = c.getContext('2d');
+    ctx.scale(scale, scale);
+    ctx.font = `${pcs.fontStyle || 'normal'} ${pcs.fontWeight || '400'} ${fs}px ${pcs.fontFamily}`;
+    ctx.fillStyle = pcs.color || '#000';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, cw / 2, ch / 2);
+    return { dataUrl: c.toDataURL('image/png'), w: cw, h: ch };
+  }
+
+  function pseudoIconNode(el, pseudo, cs, r, hasKids) {
+    const pcs = getComputedStyle(el, pseudo);
+    if (pcs.display === 'none' || pcs.visibility !== 'visible' || parseFloat(pcs.opacity) === 0) return null;
+    const txt = unquoteCssContent(pcs.content);
+    if (!isIconGlyph(txt, pcs.fontFamily)) return null;
+    const col = parseColor(pcs.color);
+    if (!col) return null;
+    const fs = px(pcs.fontSize) || 16;
+    let iw = hasKids ? Math.max(fs, px(pcs.width) || 0) : Math.max(r.width, fs);
+    let ih = hasKids ? Math.max(fs, px(pcs.height) || 0) : Math.max(r.height, fs);
+    if (iw <= 0 || ih <= 0) return null;
+    const { dataUrl, w, h } = rasterizeIcon(txt, pcs, iw, ih);
+    let x = r.left + scrollX, y = r.top + scrollY;
+    if (hasKids) {
+      const pl = px(cs.paddingLeft), pr = px(cs.paddingRight);
+      x = pseudo === '::after' ? (r.right - pr - w) + scrollX : (r.left + pl) + scrollX;
+      y = r.top + (r.height - h) / 2 + scrollY;
+    } else {
+      x = r.left + (r.width - w) / 2 + scrollX;
+      y = r.top + (r.height - h) / 2 + scrollY;
+    }
+    const id = 'ic' + hash(txt + '|' + pcs.fontFamily + '|' + pcs.fontWeight + '|' + fs + '|' + pcs.color + '|' + w + 'x' + h);
+    images[id] = dataUrl;
+    return {
+      type: 'FRAME', name: 'icon', x, y, w, h,
+      fills: [{ type: 'IMAGE', imageId: id, mode: 'FIT' }],
+      stroke: null, shadows: [], opacity: parseFloat(pcs.opacity) || 1,
+      clip: false, radius: [0, 0, 0, 0], children: [], _z: zKey(pcs)
+    };
+  }
+
   // ---------- recorrido del DOM ----------
   function zKey(cs) {
     if (cs.position === 'static') return 0;
@@ -348,6 +422,13 @@
       if (t) node.children.push(t);
     } else if (tag !== 'iframe') {
       node.children = childrenOf(el);
+    }
+    if (!hidden && tag !== 'img' && tag !== 'canvas' && tag !== 'video') {
+      const hasKids = node.children.length > 0;
+      const beforeIcon = pseudoIconNode(el, '::before', cs, r, hasKids);
+      if (beforeIcon) node.children.unshift(beforeIcon);
+      const afterIcon = pseudoIconNode(el, '::after', cs, r, hasKids);
+      if (afterIcon) node.children.push(afterIcon);
     }
     if (node.fills.some(f => f.type === 'IMAGE') && !pending.includes(node)) pending.push(node);
 
