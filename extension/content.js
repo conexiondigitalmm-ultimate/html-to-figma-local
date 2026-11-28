@@ -348,6 +348,10 @@
     const hasVisual = node.fills.length || stroke || shadows.length || tag === 'img';
     if (!hasVisual && !node.children.length) return [];
     if (w <= 0.01 && h <= 0.01) return node.children;
+    if (cs.position === 'static' && op === 1 && node.children.length) {
+      const maxChildZ = Math.max(...node.children.map(c => c._z || 0));
+      if (maxChildZ > node._z) node._z = maxChildZ;
+    }
     return [node];
   }
 
@@ -418,18 +422,39 @@
   }
 
   // ---------- captura ----------
+  function forceEagerImages() {
+    for (const img of document.querySelectorAll('img')) {
+      try {
+        if (img.loading === 'lazy') img.loading = 'eager';
+        const ds = img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || img.getAttribute('data-original');
+        if (ds && (!img.currentSrc || img.currentSrc.startsWith('data:image/svg'))) img.src = ds;
+      } catch (e) {}
+    }
+  }
+
   async function autoscroll() {
-    const h = document.documentElement.scrollHeight;
+    forceEagerImages();
     let y = 0, steps = 0;
-    while (y < h && steps < 40) { window.scrollTo(0, y); await sleep(120); y += innerHeight * 0.8; steps++; }
-    window.scrollTo(0, 0);
-    await sleep(300);
+    const step = Math.max(300, Math.round(innerHeight * 0.65));
+    while (steps < 80) {
+      const maxH = document.documentElement.scrollHeight;
+      window.scrollTo({ top: y, left: 0, behavior: 'instant' });
+      await sleep(220);
+      if (y + innerHeight >= maxH) break;
+      y += step;
+      steps++;
+    }
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    await sleep(500);
+    forceEagerImages();
   }
 
   async function capture(el, label) {
     try { await document.fonts.ready; } catch (e) {}
     const isPage = el === document.documentElement;
     if (isPage) await autoscroll();
+    document.querySelectorAll('.elementor-invisible').forEach(e => e.classList.remove('elementor-invisible'));
+    try { document.getAnimations().forEach(a => { try { if (a.playState === 'running' || a.playState === 'pending') a.finish(); } catch (e) {} }); } catch (e) {}
     pending = []; images = {};
     const list = walk(el);
     if (!list.length) throw new Error('El elemento no tiene contenido visible.');
