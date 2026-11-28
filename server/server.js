@@ -226,7 +226,7 @@ const server = http.createServer(async (req, res) => {
 <style>body{font:14px/1.6 system-ui,sans-serif;max-width:520px;margin:60px auto;padding:0 20px;color:#1f2937}
 .card{border:1px solid #d1fae5;background:#ecfdf5;border-radius:12px;padding:20px 24px}
 h1{margin:0 0 8px;font-size:18px;color:#065f46}p{margin:6px 0}small{color:#6b7280}</style></head>
-<body><div class="card"><h1>✅ Servidor local activo</h1>
+<body><div class="card"><h1>Servidor local activo</h1>
 <p><strong>HTML to Figma (Local)</strong> está escuchando en <code>http://localhost:${PORT}</code>.</p>
 <p>No necesitas usar esta pestaña: abre <strong>Figma Desktop</strong> → <em>Plugins → Development → HTML to Figma (local)</em> y pega tus URLs.</p>
 <small>Creado por Conexión Digital MM · Uso no comercial</small></div></body></html>`);

@@ -17,8 +17,10 @@ body{font:12px system-ui,sans-serif;margin:0;padding:14px;color:#222}
 label.l{display:block;font-weight:600;margin:10px 0 4px}
 textarea{width:100%;font:12px ui-monospace,monospace;border:1px solid #ccc;border-radius:6px;padding:8px;resize:vertical}
 #urls{height:96px}
-.row{display:flex;flex-wrap:wrap;gap:4px 14px}
-.row label{display:flex;align-items:center;gap:5px}
+.row{display:flex;flex-wrap:wrap;gap:6px 12px}
+.row label{display:inline-flex;align-items:center;gap:5px;cursor:pointer}
+.ico{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;color:#555;flex-shrink:0}
+.foot{margin-top:14px;padding-top:10px;border-top:1px solid #eee;text-align:center;font-size:11px;color:#888}
 button.main{width:100%;margin-top:12px;padding:10px;border:0;border-radius:6px;background:#0d99ff;color:#fff;font-weight:600;cursor:pointer;font-size:12px}
 button.main:disabled{opacity:.5;cursor:default}
 #log{margin-top:12px;max-height:190px;overflow:auto;font-size:11px;line-height:1.5}
@@ -38,19 +40,19 @@ label.file:hover{border-color:#0d99ff}
 
 <div class="pane on" id="pUrl">
   <label class="l">URLs (una por línea)</label>
-  <textarea id="urls" placeholder="https://midnightqa.com/&#10;https://cdmm.online/"></textarea>
+  <textarea id="urls" placeholder="https://miweb.com&#10;https://miweb.com/about"></textarea>
   <label class="l">Viewports</label>
   <div class="row" id="vps">
-    <label><input type="checkbox" value="1920" checked> 1920</label>
-    <label><input type="checkbox" value="1440"> 1440</label>
-    <label><input type="checkbox" value="1024"> 1024</label>
-    <label><input type="checkbox" value="768"> 768</label>
-    <label><input type="checkbox" value="390"> 390</label>
+    <label><input type="checkbox" value="1920" checked><svg class="ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg> 1920</label>
+    <label><input type="checkbox" value="1440"><svg class="ico" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="12" rx="2"/><path d="M2 20h20"/></svg> 1440</label>
+    <label><input type="checkbox" value="1024"><svg class="ico" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M18 12h.01"/></svg> 1024</label>
+    <label><input type="checkbox" value="768"><svg class="ico" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg> 768</label>
+    <label><input type="checkbox" value="390"><svg class="ico" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M12 18h.01"/></svg> 390</label>
   </div>
   <label class="l">Tema</label>
   <div class="row" id="ths">
-    <label><input type="checkbox" value="light" checked> Claro</label>
-    <label><input type="checkbox" value="dark"> Oscuro</label>
+    <label><input type="checkbox" value="light" checked><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg> Claro</label>
+    <label><input type="checkbox" value="dark"><svg class="ico" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg> Oscuro</label>
   </div>
   <label class="l">Opciones</label>
   <div class="row"><label><input type="checkbox" id="cookies" checked> Cerrar banners de cookies</label></div>
@@ -65,6 +67,7 @@ label.file:hover{border-color:#0d99ff}
   <button class="main" id="goFile">Importar a Figma</button>
   <div id="st"></div>
 </div>
+<div class="foot">Hecho by Conexión Digital MM</div>
 
 <script>
 const SERVER = 'http://localhost:3939';
@@ -115,25 +118,25 @@ $('goUrl').onclick = async () => {
   const viewports = checked('#vps').map(Number), themes = checked('#ths');
   if (!urls.length) return;
   if (!viewports.length || !themes.length) { $('log').innerHTML = '<div>Elige al menos un viewport y un tema.</div>'; return; }
-  if (!online) { $('log').innerHTML = '<div>✖ El servidor no está activo (mira el aviso de abajo).</div>'; return; }
+  if (!online) { $('log').innerHTML = '<div>Error: el servidor no está activo (mira el aviso de abajo).</div>'; return; }
   $('goUrl').disabled = true; $('log').innerHTML = '';
-  const lines = urls.map(u => { const d = document.createElement('div'); d.textContent = '· ' + u; $('log').appendChild(d); return d; });
+  const lines = urls.map(u => { const d = document.createElement('div'); d.textContent = '- ' + u; $('log').appendChild(d); return d; });
   const fonts = new Set();
   let ok = 0;
   for (let i = 0; i < urls.length; i++) {
     const set = t => lines[i].textContent = t + ' ' + urls[i];
     try {
-      set('⏳ Capturando…');
+      set('[Capturando...]');
       const r = await fetch(SERVER + '/capture', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: urls[i], viewports, themes, closeCookies: $('cookies').checked }) });
       const d = await r.json();
       if (!r.ok || d.ok === false) throw new Error(d.error || ('HTTP ' + r.status));
-      set('⏳ Creando capas…');
+      set('[Creando capas...]');
       const res = await importToFigma(d, i === urls.length - 1);
       if (!res.ok) throw new Error(res.message);
       (res.missing || []).forEach(f => fonts.add(f));
-      set('✔'); ok++;
-    } catch (e) { set('✖ ' + (e.message || e) + ' —'); }
+      set('[OK]'); ok++;
+    } catch (e) { set('[Error: ' + (e.message || e) + ']'); }
   }
   const f = document.createElement('div');
   f.textContent = 'Terminado: ' + ok + '/' + urls.length + (fonts.size ? ' · Fuentes no encontradas (se usó Inter): ' + [...fonts].join(', ') : '');
@@ -155,7 +158,7 @@ $('goFile').onclick = async () => {
     if (!d) { $('st').textContent = 'Carga un archivo o pega el JSON.'; return; }
     $('goFile').disabled = true; $('st').textContent = 'Importando…';
     const res = await importToFigma(d, true);
-    $('st').textContent = res.ok ? 'Listo ✔' + (res.missing.length ? '\nFuentes no encontradas (se usó Inter): ' + res.missing.join(', ') : '') : 'Error: ' + res.message;
+    $('st').textContent = res.ok ? 'Listo' + (res.missing.length ? '\nFuentes no encontradas (se usó Inter): ' + res.missing.join(', ') : '') : 'Error: ' + res.message;
   } catch (err) { $('st').textContent = 'Error: ' + err.message; }
   $('goFile').disabled = false;
 };
