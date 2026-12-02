@@ -844,6 +844,8 @@ async function pollBridge() {
   }
 }
 setInterval(pollBridge, 1800);
+window.addEventListener('focus', () => pollBridge());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pollBridge(); });
 
 // ---- puente con Figma ----
 function decodeImages(imgs) {

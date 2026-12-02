@@ -499,7 +499,8 @@ const jobWaiters = new Map();
 let lastPluginPoll = 0;
 
 function isPluginConnected() {
-  return Date.now() - lastPluginPoll < 6000;
+  // 35s de tolerancia porque macOS/Electron ralentiza los timers de Figma cuando pasa a segundo plano
+  return Date.now() - lastPluginPoll < 35000;
 }
 
 function enqueueForFigma(captureData, options = {}, waitMs = 25000) {
