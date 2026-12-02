@@ -794,7 +794,7 @@ async function handleCanvasCommand(action, params) {
     if (!root || root.type === 'PAGE') throw new Error('Indica un frame específico (frameId o frameName) para extraer sus componentes.');
 
     const sections = [];
-    const WRAPPER_RX = /^(html|body|main|article|div#page|div#content|div\.site|div\.page-content|div\.elementor(\b|$)|div\.entry-content|div\.wp-site-blocks)/i;
+    const WRAPPER_RX = /^(html|body|main|article|div#page|div#content|div\.site|div\.page-content|div\.elementor($|\s)|div\.entry-content|div\.wp-site-blocks)/i;
 
     function hasOwnVisuals(node) {
       if ('fills' in node && Array.isArray(node.fills) && node.fills.some(f => f && f.visible !== false && (f.opacity == null || f.opacity > 0.02))) return true;
