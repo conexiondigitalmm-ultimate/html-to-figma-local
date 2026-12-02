@@ -7,6 +7,7 @@
 const readline = require('readline');
 
 const SERVER_URL = (process.env.H2F_SERVER_URL || 'http://127.0.0.1:3939').replace(/\/+$/, '');
+const API_TOKEN = (process.env.H2F_API_TOKEN || '').trim();
 
 const TOOLS = [
   {
@@ -142,10 +143,13 @@ async function handleMessage(rpc) {
   }
   if (method === 'tools/call') {
     try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (API_TOKEN) headers['Authorization'] = `Bearer ${API_TOKEN}`;
       const r = await fetch(`${SERVER_URL}/mcp`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(rpc)
+        headers,
+        body: JSON.stringify(rpc),
+        signal: AbortSignal.timeout(60000)
       });
       const data = await r.json();
       return send(data);

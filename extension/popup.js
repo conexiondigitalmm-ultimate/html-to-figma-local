@@ -3,7 +3,6 @@ const vals = cls => [...document.querySelectorAll(cls)].filter(c => c.checked).m
 
 const I18N = {
   es: {
-    subtitle: 'Captura páginas como capas editables',
     viewports: 'Viewports',
     currentWidth: 'Ancho actual del navegador',
     theme: 'Tema',
@@ -20,7 +19,6 @@ const I18N = {
     pleaseWait: 'Espera por favor'
   },
   en: {
-    subtitle: 'Capture pages as editable layers',
     viewports: 'Viewports',
     currentWidth: 'Current browser width',
     theme: 'Theme',

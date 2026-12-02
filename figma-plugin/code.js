@@ -240,6 +240,8 @@ function buildSvg(n) {
   }
 }
 
+const isSafeHref = u => typeof u === 'string' && /^(https?:\/\/|mailto:)/i.test(u.trim());
+
 async function buildText(n) {
   const t = figma.createText();
   t.name = nodeName(n, 'text');
@@ -290,12 +292,12 @@ async function buildText(n) {
       if (r.letterSpacing) { try { t.setRangeLetterSpacing(r.start, r.end, { value: r.letterSpacing, unit: 'PIXELS' }); } catch (e) {} }
       if (r.underline) { try { t.setRangeTextDecoration(r.start, r.end, 'UNDERLINE'); } catch (e) {} }
       else if (r.strike) { try { t.setRangeTextDecoration(r.start, r.end, 'STRIKETHROUGH'); } catch (e) {} }
-      if (importOpts.addHyperlinks && r.href) {
-        try { t.setRangeHyperlink(r.start, r.end, { type: 'URL', value: r.href }); } catch (e) {}
+      if (importOpts.addHyperlinks && isSafeHref(r.href)) {
+        try { t.setRangeHyperlink(r.start, r.end, { type: 'URL', value: r.href.trim() }); } catch (e) {}
       }
     }
-  } else if (importOpts.addHyperlinks && n.href && n.chars.length > 0) {
-    try { t.setRangeHyperlink(0, n.chars.length, { type: 'URL', value: n.href }); } catch (e) {}
+  } else if (importOpts.addHyperlinks && isSafeHref(n.href) && n.chars.length > 0) {
+    try { t.setRangeHyperlink(0, n.chars.length, { type: 'URL', value: n.href.trim() }); } catch (e) {}
   }
 
   if (n.lines > 1) {
