@@ -250,16 +250,25 @@ async function buildText(n) {
 
   const hasRuns = Array.isArray(n.runs) && n.runs.length > 0;
   if (!hasRuns) {
-    const pSid = getOrCreatePaintStyleId(n.color);
-    if (pSid) t.fillStyleId = pSid;
-    else t.fills = [solid(n.color)];
+    if (n.color) {
+      const pSid = getOrCreatePaintStyleId(n.color);
+      if (pSid) t.fillStyleId = pSid;
+      else t.fills = [solid(n.color)];
+    } else {
+      t.fills = [];
+    }
     const tSid = getOrCreateTextStyleId(picked.font, Math.max(n.size, 1), n.lineHeight);
     if (tSid) t.textStyleId = tSid;
     if (picked.fellBack) {
       missingFontRefs.push({ nodeId: t.id, start: 0, end: n.chars.length, originalFamily: picked.requested, weight: n.font.weight, italic: n.font.italic });
     }
   } else {
-    t.fills = [solid(n.color)];
+    t.fills = n.color ? [solid(n.color)] : [];
+  }
+  if (n.textStroke && n.textStroke.color && n.textStroke.w > 0) {
+    t.strokes = [solid(n.textStroke.color)];
+    t.strokeWeight = n.textStroke.w;
+    t.strokeAlign = 'CENTER';
   }
 
   t.letterSpacing = { value: n.letterSpacing || 0, unit: 'PIXELS' };

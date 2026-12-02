@@ -217,13 +217,17 @@
   }
 
   function makeText(chars, cs, box, lines, lh, extra) {
-    const color = parseColor((extra && extra.color) || cs.color);
-    if (!color) return null;
+    const rawFill = (extra && extra.color) || cs.webkitTextFillColor || cs.color;
+    const color = parseColor(rawFill);
+    const sw = px(cs.webkitTextStrokeWidth);
+    const sc = sw > 0 ? parseColor(cs.webkitTextStrokeColor) : null;
+    const textStroke = sc ? { w: sw, color: sc } : null;
+    if (!color && !textStroke) return null;
     const align = { start: 'left', end: 'right', left: 'left', right: 'right', center: 'center', justify: 'left' }[cs.textAlign] || 'left';
     return Object.assign({
       type: 'TEXT', name: chars.slice(0, 30), cleanName: chars.slice(0, 30),
       x: box.left, y: box.top, w: box.width, h: box.height,
-      chars, font: fontInfo(cs), size: px(cs.fontSize), color,
+      chars, font: fontInfo(cs), size: px(cs.fontSize), color, textStroke,
       lineHeight: lh, letterSpacing: cs.letterSpacing === 'normal' ? 0 : px(cs.letterSpacing),
       align, underline: /underline/.test(cs.textDecorationLine), strike: /line-through/.test(cs.textDecorationLine),
       lines
@@ -767,14 +771,20 @@
       for (const f of node.fills) {
         if (f.type !== 'IMAGE') { out.push(f); continue; }
         const r = await get(f.url, domEl);
-        if (!r) { out.push({ type: 'SOLID', color: { r: 0.9, g: 0.9, b: 0.9, a: 1 } }); continue; }
+        if (!r) {
+          if (node.isImgTag) out.push({ type: 'SOLID', color: { r: 0.9, g: 0.9, b: 0.9, a: 1 } });
+          continue;
+        }
         const hasFrameStyle = node.stroke || (node.shadows && node.shadows.length) || (node.radius && node.radius.some(v => v > 0));
         if (r.mime === 'image/svg+xml' && node.isImgTag && !hasFrameStyle) {
           try { node.type = 'SVG'; node.svg = fixSvg(decodeDataUrl(r.dataUrl), node.w, node.h); continue; } catch (e) { node.type = 'FRAME'; }
         }
         let data = r.dataUrl;
         if (!/^data:image\/(png|jpeg|gif);/.test(data)) {
-          try { data = await toPng(data); } catch (e) { out.push({ type: 'SOLID', color: { r: 0.9, g: 0.9, b: 0.9, a: 1 } }); continue; }
+          try { data = await toPng(data); } catch (e) {
+            if (node.isImgTag) out.push({ type: 'SOLID', color: { r: 0.9, g: 0.9, b: 0.9, a: 1 } });
+            continue;
+          }
         }
         const id = 'i' + hash(f.url);
         images[id] = data;
