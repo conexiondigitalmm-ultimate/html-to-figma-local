@@ -1,9 +1,21 @@
-figma.showUI(__html__, { width: 460, height: 640 });
+figma.showUI(__html__, { width: 460, height: 710 });
 
 const fontCache = {};
 const missingFonts = new Set();
 const imgHashCache = {};
 let imageBytes = {};
+let importOpts = {
+  useAutoLayout: true,
+  createStyles: false,
+  useExistingStyles: false,
+  addHyperlinks: true,
+  htmlLayerNames: true
+};
+
+// Seguimiento de nodos con fuentes faltantes para permitir mapeo y reemplazo posterior
+let missingFontRefs = [];
+let paintStyleMap = new Map();
+let textStyleMap = new Map();
 
 const WEIGHTS = {
   100: ['Thin', 'Hairline'],
@@ -24,27 +36,110 @@ async function tryLoad(family, styles) {
   return null;
 }
 
-async function pickFont(f) {
-  const key = f.families.join('|') + '|' + f.weight + '|' + f.italic;
-  if (fontCache[key]) return fontCache[key];
-  const w = Math.min(900, Math.max(100, Math.round(f.weight / 100) * 100));
-  const base = WEIGHTS[w];
+function stylesFor(weight, italic) {
+  const w = Math.min(900, Math.max(100, Math.round((weight || 400) / 100) * 100));
+  const base = WEIGHTS[w] || WEIGHTS[400];
   const styles = [];
-  if (f.italic) base.forEach(b => { styles.push(b === 'Regular' ? 'Italic' : b + ' Italic'); styles.push(b + ' Italic'); });
+  if (italic) base.forEach(b => { styles.push(b === 'Regular' ? 'Italic' : b + ' Italic'); styles.push(b + ' Italic'); });
   base.forEach(b => styles.push(b));
+  return styles;
+}
+
+async function pickFont(f) {
+  const fams = (f && f.families && f.families.length) ? f.families : ['Inter'];
+  const key = fams.join('|') + '|' + f.weight + '|' + f.italic;
+  if (fontCache[key]) return fontCache[key];
+  const styles = stylesFor(f.weight, f.italic);
   let font = null;
-  const list = f.families.concat(['Inter']);
+  let fellBack = false;
+  const list = fams.concat(['Inter']);
   for (const fam of list) {
     font = await tryLoad(fam, styles);
-    if (font) { if (fam !== f.families[0]) missingFonts.add(f.families[0]); break; }
+    if (font) {
+      if (fam !== fams[0]) {
+        missingFonts.add(fams[0]);
+        fellBack = true;
+      }
+      break;
+    }
   }
-  if (!font) { font = await tryLoad('Inter', ['Regular']); missingFonts.add(f.families[0]); }
-  fontCache[key] = font;
-  return font;
+  if (!font) {
+    font = await tryLoad('Inter', ['Regular']);
+    missingFonts.add(fams[0]);
+    fellBack = true;
+  }
+  const result = { font, fellBack, requested: fams[0] };
+  fontCache[key] = result;
+  return result;
 }
 
 const rgb = c => ({ r: c.r, g: c.g, b: c.b });
 const solid = c => ({ type: 'SOLID', color: rgb(c), opacity: c.a });
+
+function colorKey(c) {
+  const r = Math.round(c.r * 255);
+  const g = Math.round(c.g * 255);
+  const b = Math.round(c.b * 255);
+  const a = Math.round((c.a == null ? 1 : c.a) * 100);
+  return `${r},${g},${b},${a}`;
+}
+
+function colorHex(c) {
+  const h = v => Math.round(v * 255).toString(16).padStart(2, '0').toUpperCase();
+  return `#${h(c.r)}${h(c.g)}${h(c.b)}`;
+}
+
+async function initStyles() {
+  paintStyleMap = new Map();
+  textStyleMap = new Map();
+  if (!importOpts.createStyles && !importOpts.useExistingStyles) return;
+  try {
+    const locals = figma.getLocalPaintStylesAsync ? await figma.getLocalPaintStylesAsync() : figma.getLocalPaintStyles();
+    for (const s of locals) {
+      if (s.paints && s.paints.length === 1 && s.paints[0].type === 'SOLID') {
+        const p = s.paints[0];
+        paintStyleMap.set(colorKey({ r: p.color.r, g: p.color.g, b: p.color.b, a: p.opacity == null ? 1 : p.opacity }), s.id);
+      }
+    }
+  } catch (e) {}
+  try {
+    const tLocals = figma.getLocalTextStylesAsync ? await figma.getLocalTextStylesAsync() : figma.getLocalTextStyles();
+    for (const s of tLocals) {
+      const k = `${s.fontName.family}|${s.fontName.style}|${Math.round(s.fontSize)}`;
+      textStyleMap.set(k, s.id);
+    }
+  } catch (e) {}
+}
+
+function getOrCreatePaintStyleId(c) {
+  if (!importOpts.createStyles && !importOpts.useExistingStyles) return null;
+  const k = colorKey(c);
+  if (paintStyleMap.has(k)) return paintStyleMap.get(k);
+  if (!importOpts.createStyles) return null;
+  try {
+    const s = figma.createPaintStyle();
+    s.name = `HTML Colors/${colorHex(c)}${c.a < 0.99 ? ' ' + Math.round(c.a * 100) + '%' : ''}`;
+    s.paints = [solid(c)];
+    paintStyleMap.set(k, s.id);
+    return s.id;
+  } catch (e) { return null; }
+}
+
+function getOrCreateTextStyleId(fontName, fontSize, lineHeight) {
+  if (!importOpts.createStyles && !importOpts.useExistingStyles) return null;
+  const k = `${fontName.family}|${fontName.style}|${Math.round(fontSize)}`;
+  if (textStyleMap.has(k)) return textStyleMap.get(k);
+  if (!importOpts.createStyles) return null;
+  try {
+    const s = figma.createTextStyle();
+    s.name = `HTML Text/${fontName.family} ${fontName.style} ${Math.round(fontSize)}px`;
+    s.fontName = fontName;
+    s.fontSize = fontSize;
+    if (lineHeight) s.lineHeight = { value: lineHeight, unit: 'PIXELS' };
+    textStyleMap.set(k, s.id);
+    return s.id;
+  } catch (e) { return null; }
+}
 
 function invert(m) {
   const a = m[0][0], c = m[0][1], e = m[0][2], b = m[1][0], d = m[1][1], f = m[1][2];
@@ -90,11 +185,23 @@ function convertFill(f, w, h) {
   return null;
 }
 
+function nodeName(n, fallback) {
+  if (importOpts.htmlLayerNames) return n.name || fallback;
+  return n.cleanName || n.name || fallback;
+}
+
 function buildFrame(n) {
   const fr = figma.createFrame();
-  fr.name = n.name || 'frame';
+  fr.name = nodeName(n, 'frame');
   fr.resize(Math.max(n.w, 0.01), Math.max(n.h, 0.01));
-  fr.fills = (n.fills || []).map(f => convertFill(f, n.w, n.h)).filter(Boolean);
+  const rawFills = n.fills || [];
+  if (rawFills.length === 1 && rawFills[0].type === 'SOLID') {
+    const sid = getOrCreatePaintStyleId(rawFills[0].color);
+    if (sid) fr.fillStyleId = sid;
+    else fr.fills = [solid(rawFills[0].color)];
+  } else {
+    fr.fills = rawFills.map(f => convertFill(f, n.w, n.h)).filter(Boolean);
+  }
   fr.clipsContent = !!n.clip;
   if (n.opacity != null) fr.opacity = n.opacity;
   const r = n.radius || [0, 0, 0, 0];
@@ -122,7 +229,7 @@ function buildFrame(n) {
 function buildSvg(n) {
   try {
     const f = figma.createNodeFromSvg(n.svg);
-    f.name = n.name || 'svg';
+    f.name = nodeName(n, 'svg');
     if (n.opacity != null) f.opacity = n.opacity;
     return f;
   } catch (e) {
@@ -135,23 +242,117 @@ function buildSvg(n) {
 
 async function buildText(n) {
   const t = figma.createText();
-  t.name = n.name || 'text';
-  t.fontName = await pickFont(n.font);
+  t.name = nodeName(n, 'text');
+  const picked = await pickFont(n.font);
+  t.fontName = picked.font;
   t.fontSize = Math.max(n.size, 1);
   t.characters = n.chars;
-  t.fills = [solid(n.color)];
+
+  const hasRuns = Array.isArray(n.runs) && n.runs.length > 0;
+  if (!hasRuns) {
+    const pSid = getOrCreatePaintStyleId(n.color);
+    if (pSid) t.fillStyleId = pSid;
+    else t.fills = [solid(n.color)];
+    const tSid = getOrCreateTextStyleId(picked.font, Math.max(n.size, 1), n.lineHeight);
+    if (tSid) t.textStyleId = tSid;
+    if (picked.fellBack) {
+      missingFontRefs.push({ nodeId: t.id, start: 0, end: n.chars.length, originalFamily: picked.requested, weight: n.font.weight, italic: n.font.italic });
+    }
+  } else {
+    t.fills = [solid(n.color)];
+  }
+
   t.letterSpacing = { value: n.letterSpacing || 0, unit: 'PIXELS' };
   t.lineHeight = n.lineHeight ? { value: n.lineHeight, unit: 'PIXELS' } : { unit: 'AUTO' };
   t.textAlignHorizontal = n.align === 'center' ? 'CENTER' : n.align === 'right' ? 'RIGHT' : 'LEFT';
   if (n.underline) t.textDecoration = 'UNDERLINE';
   else if (n.strike) t.textDecoration = 'STRIKETHROUGH';
+
+  if (hasRuns) {
+    for (const r of n.runs) {
+      if (r.start >= r.end || r.end > n.chars.length) continue;
+      const rp = await pickFont(r.font);
+      try { t.setRangeFontName(r.start, r.end, rp.font); } catch (e) {}
+      if (rp.fellBack) {
+        missingFontRefs.push({ nodeId: t.id, start: r.start, end: r.end, originalFamily: rp.requested, weight: r.font.weight, italic: r.font.italic });
+      }
+      if (r.size) { try { t.setRangeFontSize(r.start, r.end, Math.max(r.size, 1)); } catch (e) {} }
+      if (r.color) { try { t.setRangeFills(r.start, r.end, [solid(r.color)]); } catch (e) {} }
+      if (r.letterSpacing) { try { t.setRangeLetterSpacing(r.start, r.end, { value: r.letterSpacing, unit: 'PIXELS' }); } catch (e) {} }
+      if (r.underline) { try { t.setRangeTextDecoration(r.start, r.end, 'UNDERLINE'); } catch (e) {} }
+      else if (r.strike) { try { t.setRangeTextDecoration(r.start, r.end, 'STRIKETHROUGH'); } catch (e) {} }
+      if (importOpts.addHyperlinks && r.href) {
+        try { t.setRangeHyperlink(r.start, r.end, { type: 'URL', value: r.href }); } catch (e) {}
+      }
+    }
+  } else if (importOpts.addHyperlinks && n.href && n.chars.length > 0) {
+    try { t.setRangeHyperlink(0, n.chars.length, { type: 'URL', value: n.href }); } catch (e) {}
+  }
+
   if (n.lines > 1) {
     t.textAutoResize = 'HEIGHT';
-    t.resize(Math.max(n.w + 1, 1), t.height);
+    t.resize(Math.max(Math.ceil(n.w) + 4, 1), t.height);
   } else {
     t.textAutoResize = 'WIDTH_AND_HEIGHT';
   }
   return t;
+}
+
+function mapJustify(j) {
+  if (j === 'center') return 'CENTER';
+  if (j === 'flex-end' || j === 'end' || j === 'right') return 'MAX';
+  if (j === 'space-between' || j === 'space-around' || j === 'space-evenly') return 'SPACE_BETWEEN';
+  return 'MIN';
+}
+
+function mapAlign(a) {
+  if (a === 'center') return 'CENTER';
+  if (a === 'flex-end' || a === 'end') return 'MAX';
+  return 'MIN';
+}
+
+function tryApplyAutoLayout(fr, n, childPairs) {
+  if (!importOpts.useAutoLayout || !n.layout || !childPairs.length) return;
+  const flowChildren = childPairs.filter(p => !p.data.abs);
+  if (flowChildren.length === 0) return;
+
+  // Verificar que los hijos en flujo no se superpongan significativamente (si se solapan, preservar coordenadas absolutas)
+  if (flowChildren.length > 1) {
+    const horiz = n.layout.mode === 'HORIZONTAL';
+    const sorted = flowChildren.slice().sort((a, b) => horiz ? (a.data.x - b.data.x) : (a.data.y - b.data.y));
+    for (let i = 1; i < sorted.length; i++) {
+      const prev = sorted[i - 1].data, cur = sorted[i].data;
+      const overlap = horiz ? (prev.x + prev.w - cur.x) : (prev.y + prev.h - cur.y);
+      if (overlap > 8 && !n.layout.wrap) return;
+    }
+  }
+
+  try {
+    const origW = fr.width, origH = fr.height;
+    const absPositions = childPairs.filter(p => p.data.abs).map(p => ({ node: p.node, x: p.node.x, y: p.node.y }));
+    fr.layoutMode = n.layout.mode;
+    fr.primaryAxisSizingMode = 'FIXED';
+    fr.counterAxisSizingMode = 'FIXED';
+    fr.paddingTop = Math.max(0, n.layout.pad[0] || 0);
+    fr.paddingRight = Math.max(0, n.layout.pad[1] || 0);
+    fr.paddingBottom = Math.max(0, n.layout.pad[2] || 0);
+    fr.paddingLeft = Math.max(0, n.layout.pad[3] || 0);
+    fr.itemSpacing = Math.max(0, n.layout.gap || 0);
+    if (n.layout.wrap && 'layoutWrap' in fr) {
+      fr.layoutWrap = 'WRAP';
+      fr.counterAxisSpacing = Math.max(0, n.layout.counterGap || 0);
+    }
+    fr.primaryAxisAlignItems = mapJustify(n.layout.justify);
+    fr.counterAxisAlignItems = mapAlign(n.layout.align);
+    for (const a of absPositions) {
+      try {
+        a.node.layoutPositioning = 'ABSOLUTE';
+        a.node.x = a.x;
+        a.node.y = a.y;
+      } catch (e) {}
+    }
+    fr.resize(Math.max(origW, 0.01), Math.max(origH, 0.01));
+  } catch (e) {}
 }
 
 async function build(n, parent, parentAbs) {
@@ -166,15 +367,31 @@ async function build(n, parent, parentAbs) {
     else if (n.align === 'right') x += n.w - f.width;
   }
   f.x = x; f.y = y;
-  if (n.type === 'FRAME' && n.children) {
-    for (const c of n.children) await build(c, f, { x: n.x, y: n.y });
+  if (n.type === 'FRAME' && n.children && n.children.length) {
+    const pairs = [];
+    for (const c of n.children) {
+      const cn = await build(c, f, { x: n.x, y: n.y });
+      pairs.push({ data: c, node: cn });
+    }
+    tryApplyAutoLayout(f, n, pairs);
   }
   return f;
 }
 
-async function importFrames(frames, images, zoom = true) {
+async function importFrames(frames, images, zoom = true, options = {}) {
+  importOpts = Object.assign({
+    useAutoLayout: true,
+    createStyles: false,
+    useExistingStyles: false,
+    addHyperlinks: true,
+    htmlLayerNames: true
+  }, options || {});
+
   missingFonts.clear();
+  missingFontRefs = [];
   imageBytes = images || {};
+  await initStyles();
+
   let startX = 0;
   figma.currentPage.children.forEach(c => { startX = Math.max(startX, c.x + c.width + 100); });
   const created = [];
@@ -191,12 +408,55 @@ async function importFrames(frames, images, zoom = true) {
   if (zoom !== false && created.length) figma.viewport.scrollAndZoomIntoView(created);
 }
 
-figma.ui.onmessage = async msg => {
-  if (msg.type !== 'import') return;
+async function getAvailableFontFamilies() {
   try {
-    await importFrames(msg.frames, msg.images, msg.zoom);
-    figma.ui.postMessage({ type: 'imported', reqId: msg.reqId, ok: true, missing: Array.from(missingFonts) });
+    const all = await figma.listAvailableFontsAsync();
+    const set = new Set();
+    for (const f of all) set.add(f.fontName.family);
+    return Array.from(set).sort();
   } catch (e) {
-    figma.ui.postMessage({ type: 'imported', reqId: msg.reqId, ok: false, message: String(e && e.message || e) });
+    return ['Inter', 'Roboto', 'Open Sans', 'Poppins', 'Montserrat', 'Lato'];
+  }
+}
+
+async function replaceFonts(mapping) {
+  let updated = 0;
+  for (const ref of missingFontRefs) {
+    const target = mapping[ref.originalFamily];
+    if (!target || target === ref.originalFamily) continue;
+    const node = figma.getNodeByIdAsync ? await figma.getNodeByIdAsync(ref.nodeId) : figma.getNodeById(ref.nodeId);
+    if (!node || node.type !== 'TEXT') continue;
+    const styles = stylesFor(ref.weight, ref.italic);
+    let loaded = await tryLoad(target, styles);
+    if (!loaded) loaded = await tryLoad(target, ['Regular', 'Medium', 'Bold']);
+    if (!loaded) continue;
+    try {
+      const end = Math.min(ref.end, node.characters.length);
+      if (ref.start < end) {
+        node.setRangeFontName(ref.start, end, loaded);
+        updated++;
+      }
+    } catch (e) {}
+  }
+  return updated;
+}
+
+figma.ui.onmessage = async msg => {
+  if (msg.type === 'import') {
+    try {
+      await importFrames(msg.frames, msg.images, msg.zoom, msg.options);
+      const missing = Array.from(missingFonts);
+      const availableFonts = missing.length ? await getAvailableFontFamilies() : [];
+      figma.ui.postMessage({ type: 'imported', reqId: msg.reqId, ok: true, missing, availableFonts });
+    } catch (e) {
+      figma.ui.postMessage({ type: 'imported', reqId: msg.reqId, ok: false, message: String(e && e.message || e) });
+    }
+  } else if (msg.type === 'replace-fonts') {
+    try {
+      const count = await replaceFonts(msg.mapping || {});
+      figma.ui.postMessage({ type: 'fonts-updated', reqId: msg.reqId, ok: true, count });
+    } catch (e) {
+      figma.ui.postMessage({ type: 'fonts-updated', reqId: msg.reqId, ok: false, message: String(e && e.message || e) });
+    }
   }
 };

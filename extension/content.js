@@ -4,6 +4,7 @@
 
   const SKIP = new Set(['script','style','noscript','link','meta','head','template','source','track','title','base']);
   const GENERIC = new Set(['serif','sans-serif','monospace','cursive','fantasy','system-ui','ui-sans-serif','ui-serif','ui-monospace','ui-rounded','-apple-system','blinkmacsystemfont','emoji','math','fangsong']);
+  const INLINE_TAGS = new Set(['span','a','strong','b','em','i','u','s','del','ins','mark','small','sub','sup','abbr','cite','code','kbd','q','time','var','wbr','font','bdi','bdo']);
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const px = v => { const n = parseFloat(v); return isNaN(n) ? 0 : n; };
   let pending = [];
@@ -127,8 +128,12 @@
     const layers = [];
     imgs.forEach((l, i) => {
       const um = l.match(/^url\((["']?)(.*)\1\)$/s);
-      if (um) layers.push({ type: 'IMAGE', url: absUrl(um[2]), mode: bgMode(sizes[i % sizes.length], reps[i % reps.length]) });
-      else { const g = parseGradient(l); if (g) layers.push(g); }
+      if (um && um[2] && !um[2].startsWith('#')) {
+        layers.push({ type: 'IMAGE', url: absUrl(um[2]), mode: bgMode(sizes[i % sizes.length], reps[i % reps.length]) });
+      } else {
+        const g = parseGradient(l);
+        if (g) layers.push(g);
+      }
     });
     layers.reverse().forEach(l => fills.push(l));
     return fills;
@@ -146,6 +151,22 @@
     }).filter(Boolean);
   }
 
+  function strokeOf(cs, hidden) {
+    if (hidden) return null;
+    const bw = [px(cs.borderTopWidth), px(cs.borderRightWidth), px(cs.borderBottomWidth), px(cs.borderLeftWidth)];
+    const bs = [cs.borderTopStyle, cs.borderRightStyle, cs.borderBottomStyle, cs.borderLeftStyle];
+    const bc = [cs.borderTopColor, cs.borderRightColor, cs.borderBottomColor, cs.borderLeftColor];
+    for (let i = 0; i < 4; i++) if (bs[i] === 'none' || bs[i] === 'hidden') bw[i] = 0;
+    if (!bw.some(v => v > 0)) return null;
+    for (let i = 0; i < 4; i++) {
+      if (bw[i] > 0) {
+        const c = parseColor(bc[i]);
+        if (c) return { w: bw, color: c, style: bs[i] };
+      }
+    }
+    return null;
+  }
+
   function radiusOf(cs, w, h) {
     const lim = Math.min(w, h) / 2;
     const one = v => {
@@ -154,6 +175,31 @@
       return Math.min(lim, t.endsWith('%') ? Math.min(w, h) * n / 100 : n);
     };
     return [one(cs.borderTopLeftRadius), one(cs.borderTopRightRadius), one(cs.borderBottomRightRadius), one(cs.borderBottomLeftRadius)];
+  }
+
+  function cleanLayerName(el, tag) {
+    const aria = el.getAttribute && (el.getAttribute('aria-label') || el.getAttribute('title'));
+    if (aria && aria.trim().length <= 36) return aria.trim();
+    const map = {
+      header: 'Header', footer: 'Footer', nav: 'Navigation', main: 'Main', section: 'Section',
+      article: 'Article', aside: 'Sidebar', button: 'Button', a: 'Link', img: 'Image',
+      input: 'Input', textarea: 'Textarea', select: 'Select', form: 'Form',
+      ul: 'List', ol: 'List', li: 'List Item', figure: 'Figure', video: 'Video',
+      h1: 'Heading 1', h2: 'Heading 2', h3: 'Heading 3', h4: 'Heading 4', h5: 'Heading 5', h6: 'Heading 6', p: 'Paragraph'
+    };
+    if (map[tag]) return map[tag];
+    if (el.id) return el.id.replace(/[-_]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase()).slice(0, 32);
+    return 'Container';
+  }
+
+  function nearestHref(el) {
+    try {
+      const a = el && el.closest ? el.closest('a[href]') : null;
+      if (!a) return null;
+      const raw = (a.getAttribute('href') || '').trim();
+      if (!raw || raw.startsWith('javascript:') || raw === '#') return null;
+      return absUrl(raw);
+    } catch (e) { return null; }
   }
 
   // ---------- texto ----------
@@ -175,13 +221,144 @@
     if (!color) return null;
     const align = { start: 'left', end: 'right', left: 'left', right: 'right', center: 'center', justify: 'left' }[cs.textAlign] || 'left';
     return Object.assign({
-      type: 'TEXT', name: chars.slice(0, 30),
+      type: 'TEXT', name: chars.slice(0, 30), cleanName: chars.slice(0, 30),
       x: box.left, y: box.top, w: box.width, h: box.height,
       chars, font: fontInfo(cs), size: px(cs.fontSize), color,
       lineHeight: lh, letterSpacing: cs.letterSpacing === 'normal' ? 0 : px(cs.letterSpacing),
       align, underline: /underline/.test(cs.textDecorationLine), strike: /line-through/.test(cs.textDecorationLine),
       lines
     }, extra && extra.props || {});
+  }
+
+  function hasVisualBox(el, cs) {
+    if (bgFills(cs).length > 0) return true;
+    if (strokeOf(cs, false)) return true;
+    if (parseShadows(cs.boxShadow).length > 0) return true;
+    if (cs.display !== 'inline') return true;
+    if (cs.position === 'absolute' || cs.position === 'fixed') return true;
+    for (const p of ['::before', '::after']) {
+      const pcs = getComputedStyle(el, p);
+      if (pcs.content && pcs.content !== 'none' && pcs.content !== 'normal' && pcs.display !== 'none') {
+        const txt = unquoteCssContent(pcs.content);
+        if (isIconGlyph(txt, pcs.fontFamily)) return true;
+        if (bgFills(pcs).length > 0) return true;
+      }
+    }
+    return false;
+  }
+
+  function canMergeRichText(el) {
+    let hasInlineElem = false;
+    let hasText = false;
+    function inspect(node) {
+      for (const c of node.childNodes) {
+        if (c.nodeType === 3) {
+          if (/\S/.test(c.nodeValue || '')) hasText = true;
+        } else if (c.nodeType === 1) {
+          const t = c.tagName.toLowerCase();
+          if (SKIP.has(t)) continue;
+          if (t === 'br') { hasInlineElem = true; continue; }
+          const cs = getComputedStyle(c);
+          if (cs.display === 'none' || parseFloat(cs.opacity) === 0) continue;
+          if (!INLINE_TAGS.has(t)) return false;
+          if (hasVisualBox(c, cs)) return false;
+          hasInlineElem = true;
+          if (!inspect(c)) return false;
+        }
+      }
+      return true;
+    }
+    if (!inspect(el)) return false;
+    return hasInlineElem && hasText;
+  }
+
+  function buildRichText(el, elCs) {
+    if (elCs.visibility !== 'visible') return null;
+    const rawSegs = [];
+    function collect(node, curCs, curHref) {
+      for (const c of node.childNodes) {
+        if (c.nodeType === 3) {
+          const v = c.nodeValue || '';
+          if (v) rawSegs.push({ text: v, cs: curCs, href: curHref });
+        } else if (c.nodeType === 1) {
+          const t = c.tagName.toLowerCase();
+          if (SKIP.has(t)) continue;
+          if (t === 'br') { rawSegs.push({ text: '\n', cs: curCs, href: curHref, br: true }); continue; }
+          const cs = getComputedStyle(c);
+          if (cs.display === 'none' || cs.visibility !== 'visible' || parseFloat(cs.opacity) === 0) continue;
+          const href = t === 'a' && c.getAttribute('href') ? nearestHref(c) : curHref;
+          collect(c, cs, href);
+        }
+      }
+    }
+    collect(el, elCs, nearestHref(el));
+
+    let full = '';
+    const runs = [];
+    let prevEndedSpace = true;
+    for (const seg of rawSegs) {
+      let s = seg.text;
+      if (seg.br) {
+        full = full.replace(/[ \t]+$/, '') + '\n';
+        prevEndedSpace = true;
+        continue;
+      }
+      const ws = seg.cs.whiteSpace;
+      if (ws !== 'pre' && ws !== 'pre-wrap' && ws !== 'break-spaces') {
+        s = s.replace(/\s+/g, ' ');
+        if (prevEndedSpace && s.startsWith(' ')) s = s.slice(1);
+      }
+      if (!s) continue;
+      s = transformText(s, seg.cs);
+      const start = full.length;
+      full += s;
+      const end = full.length;
+      prevEndedSpace = /\s$/.test(s);
+      const col = parseColor(seg.cs.color);
+      if (col && end > start) {
+        runs.push({
+          start, end,
+          font: fontInfo(seg.cs),
+          size: px(seg.cs.fontSize),
+          color: col,
+          letterSpacing: seg.cs.letterSpacing === 'normal' ? 0 : px(seg.cs.letterSpacing),
+          underline: /underline/.test(seg.cs.textDecorationLine),
+          strike: /line-through/.test(seg.cs.textDecorationLine),
+          href: seg.href || null
+        });
+      }
+    }
+    full = full.replace(/[ \t]+$/, '');
+    if (!full || !/\S/.test(full)) return null;
+    for (const r of runs) { if (r.end > full.length) r.end = full.length; }
+    const validRuns = runs.filter(r => r.end > r.start);
+
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const rects = [...range.getClientRects()].filter(r => r.width > 0.5 && r.height > 0.5);
+    if (!rects.length) return null;
+    rects.sort((a, b) => a.top - b.top || a.left - b.left);
+    const left = Math.min(...rects.map(r => r.left)), right = Math.max(...rects.map(r => r.right));
+    const top = Math.min(...rects.map(r => r.top)), bottom = Math.max(...rects.map(r => r.bottom));
+    let lines = 1, lastTop = rects[0].top;
+    const fs = px(elCs.fontSize);
+    for (const r of rects) { if (r.top - lastTop > Math.max(3, fs * 0.5)) { lines++; lastTop = r.top; } }
+    const lh = elCs.lineHeight === 'normal' ? null : px(elCs.lineHeight);
+    let boxTop = top, height = bottom - top;
+    if (lh) { boxTop = rects[0].top - (lh - rects[0].height) / 2; height = lines * lh; }
+
+    let boxLeft = left, boxWidth = right - left;
+    const align = { start: 'left', end: 'right', left: 'left', right: 'right', center: 'center', justify: 'left' }[elCs.textAlign] || 'left';
+    if (lines > 1 && (align === 'center' || align === 'right')) {
+      const er = el.getBoundingClientRect();
+      const pl = px(elCs.paddingLeft), pr = px(elCs.paddingRight), bl = px(elCs.borderLeftWidth), br = px(elCs.borderRightWidth);
+      const innerW = er.width - pl - pr - bl - br;
+      if (innerW > boxWidth) { boxLeft = er.left + pl + bl; boxWidth = innerW; }
+    }
+
+    return makeText(full, elCs, { left: boxLeft + scrollX, top: boxTop + scrollY, width: boxWidth, height }, lines, lh, {
+      props: { runs: validRuns, href: nearestHref(el) }
+    });
   }
 
   function textNode(tn, fallbackEl) {
@@ -209,7 +386,19 @@
     const lh = cs.lineHeight === 'normal' ? null : px(cs.lineHeight);
     let boxTop = top, height = bottom - top;
     if (lh) { boxTop = rects[0].top - (lh - rects[0].height) / 2; height = lines * lh; }
-    return makeText(t, cs, { left: left + scrollX, top: boxTop + scrollY, width: right - left, height }, lines, lh);
+
+    let boxLeft = left, boxWidth = right - left;
+    const align = { start: 'left', end: 'right', left: 'left', right: 'right', center: 'center', justify: 'left' }[cs.textAlign] || 'left';
+    if (lines > 1 && (align === 'center' || align === 'right') && el.childNodes.length === 1) {
+      const er = el.getBoundingClientRect();
+      const pl = px(cs.paddingLeft), pr = px(cs.paddingRight), bl = px(cs.borderLeftWidth), br = px(cs.borderRightWidth);
+      const innerW = er.width - pl - pr - bl - br;
+      if (innerW > boxWidth) { boxLeft = er.left + pl + bl; boxWidth = innerW; }
+    }
+
+    return makeText(t, cs, { left: boxLeft + scrollX, top: boxTop + scrollY, width: boxWidth, height }, lines, lh, {
+      props: { href: nearestHref(el) }
+    });
   }
 
   function formText(el, cs, r) {
@@ -278,7 +467,7 @@
     } catch (e) { return text; }
   }
 
-  // ---------- iconos por fuente (::before / ::after) ----------
+  // ---------- pseudo-elementos (::before / ::after) ----------
   const ICON_FONT_RX = /awesome|icon|icomoon|flaticon|dashicons|material|feather|remix|tabler|lucide|bootstrap|elementskit|eicons|themify|line-awesome|etmodules|eleganticons|ionicon|fa-/i;
 
   function unquoteCssContent(c) {
@@ -316,35 +505,74 @@
     return { dataUrl: c.toDataURL('image/png'), w: cw, h: ch };
   }
 
-  function pseudoIconNode(el, pseudo, cs, r, hasKids) {
+  function pseudoNode(el, pseudo, cs, r, hasKids) {
     const pcs = getComputedStyle(el, pseudo);
+    if (!pcs.content || pcs.content === 'none' || pcs.content === 'normal') return null;
     if (pcs.display === 'none' || pcs.visibility !== 'visible' || parseFloat(pcs.opacity) === 0) return null;
+
     const txt = unquoteCssContent(pcs.content);
-    if (!isIconGlyph(txt, pcs.fontFamily)) return null;
-    const col = parseColor(pcs.color);
-    if (!col) return null;
-    const fs = px(pcs.fontSize) || 16;
-    let iw = hasKids ? Math.max(fs, px(pcs.width) || 0) : Math.max(r.width, fs);
-    let ih = hasKids ? Math.max(fs, px(pcs.height) || 0) : Math.max(r.height, fs);
-    if (iw <= 0 || ih <= 0) return null;
-    const { dataUrl, w, h } = rasterizeIcon(txt, pcs, iw, ih);
-    let x = r.left + scrollX, y = r.top + scrollY;
-    if (hasKids) {
-      const pl = px(cs.paddingLeft), pr = px(cs.paddingRight);
-      x = pseudo === '::after' ? (r.right - pr - w) + scrollX : (r.left + pl) + scrollX;
-      y = r.top + (r.height - h) / 2 + scrollY;
-    } else {
-      x = r.left + (r.width - w) / 2 + scrollX;
-      y = r.top + (r.height - h) / 2 + scrollY;
+    if (isIconGlyph(txt, pcs.fontFamily)) {
+      const col = parseColor(pcs.color);
+      if (!col) return null;
+      const fs = px(pcs.fontSize) || 16;
+      let iw = hasKids ? Math.max(fs, px(pcs.width) || 0) : Math.max(r.width, fs);
+      let ih = hasKids ? Math.max(fs, px(pcs.height) || 0) : Math.max(r.height, fs);
+      if (iw <= 0 || ih <= 0) return null;
+      const { dataUrl, w, h } = rasterizeIcon(txt, pcs, iw, ih);
+      let x = r.left + scrollX, y = r.top + scrollY;
+      if (hasKids) {
+        const pl = px(cs.paddingLeft), pr = px(cs.paddingRight);
+        x = pseudo === '::after' ? (r.right - pr - w) + scrollX : (r.left + pl) + scrollX;
+        y = r.top + (r.height - h) / 2 + scrollY;
+      } else {
+        x = r.left + (r.width - w) / 2 + scrollX;
+        y = r.top + (r.height - h) / 2 + scrollY;
+      }
+      const id = 'ic' + hash(txt + '|' + pcs.fontFamily + '|' + pcs.fontWeight + '|' + fs + '|' + pcs.color + '|' + w + 'x' + h);
+      images[id] = dataUrl;
+      return {
+        type: 'FRAME', name: 'icon' + pseudo, cleanName: 'Icon', x, y, w, h,
+        fills: [{ type: 'IMAGE', imageId: id, mode: 'FIT' }],
+        stroke: null, shadows: [], opacity: parseFloat(pcs.opacity) || 1,
+        clip: false, radius: [0, 0, 0, 0], children: [], _z: zKey(pcs), abs: true
+      };
     }
-    const id = 'ic' + hash(txt + '|' + pcs.fontFamily + '|' + pcs.fontWeight + '|' + fs + '|' + pcs.color + '|' + w + 'x' + h);
-    images[id] = dataUrl;
-    return {
-      type: 'FRAME', name: 'icon', x, y, w, h,
-      fills: [{ type: 'IMAGE', imageId: id, mode: 'FIT' }],
-      stroke: null, shadows: [], opacity: parseFloat(pcs.opacity) || 1,
-      clip: false, radius: [0, 0, 0, 0], children: [], _z: zKey(pcs)
+
+    const fills = bgFills(pcs);
+    const stroke = strokeOf(pcs, false);
+    const shadows = parseShadows(pcs.boxShadow);
+    if (!fills.length && !stroke && !shadows.length) return null;
+
+    const isAbs = pcs.position === 'absolute' || pcs.position === 'fixed';
+    let pw = px(pcs.width), ph = px(pcs.height);
+    if (pw <= 0 && isAbs) {
+      const l = pcs.left !== 'auto' ? px(pcs.left) : null;
+      const ri = pcs.right !== 'auto' ? px(pcs.right) : null;
+      if (l !== null && ri !== null) pw = Math.max(0, r.width - l - ri);
+    }
+    if (ph <= 0 && isAbs) {
+      const t = pcs.top !== 'auto' ? px(pcs.top) : null;
+      const b = pcs.bottom !== 'auto' ? px(pcs.bottom) : null;
+      if (t !== null && b !== null) ph = Math.max(0, r.height - t - b);
+    }
+    if (pw <= 0.5 || ph <= 0.5 || (r.width <= 1 && r.height <= 1)) return null;
+
+    let x = r.left + scrollX, y = r.top + scrollY;
+    if (isAbs) {
+      if (pcs.left !== 'auto') x = r.left + px(pcs.left) + scrollX;
+      else if (pcs.right !== 'auto') x = r.right - px(pcs.right) - pw + scrollX;
+      if (pcs.top !== 'auto') y = r.top + px(pcs.top) + scrollY;
+      else if (pcs.bottom !== 'auto') y = r.bottom - px(pcs.bottom) - ph + scrollY;
+    }
+
+    const pNode = {
+      type: 'FRAME', name: pseudo, cleanName: pseudo === '::before' ? 'Background Layer' : 'Overlay Layer',
+      x, y, w: pw, h: ph, fills, stroke, shadows, opacity: parseFloat(pcs.opacity) || 1,
+      clip: false, radius: radiusOf(pcs, pw, ph), children: [],
+      _z: isAbs && pcs.zIndex !== 'auto' ? zKey(pcs) : (pseudo === '::before' ? -0.5 : 0.1), abs: true
     };
+    if (fills.some(f => f.type === 'IMAGE')) pending.push(pNode);
+    return pNode;
   }
 
   // ---------- recorrido del DOM ----------
@@ -367,6 +595,24 @@
     return out.map((n, i) => [n, i]).sort((a, b) => (a[0]._z || 0) - (b[0]._z || 0) || a[1] - b[1]).map(a => a[0]);
   }
 
+  function flexLayoutInfo(cs) {
+    if (cs.display !== 'flex' && cs.display !== 'inline-flex') return null;
+    const dir = cs.flexDirection || 'row';
+    const vertical = dir.startsWith('column');
+    const gap = vertical ? (px(cs.rowGap) || px(cs.gap)) : (px(cs.columnGap) || px(cs.gap));
+    const counterGap = vertical ? (px(cs.columnGap) || px(cs.gap)) : (px(cs.rowGap) || px(cs.gap));
+    return {
+      mode: vertical ? 'VERTICAL' : 'HORIZONTAL',
+      reverse: dir.endsWith('reverse'),
+      wrap: cs.flexWrap === 'wrap' || cs.flexWrap === 'wrap-reverse',
+      gap: Math.max(0, gap),
+      counterGap: Math.max(0, counterGap),
+      pad: [px(cs.paddingTop), px(cs.paddingRight), px(cs.paddingBottom), px(cs.paddingLeft)],
+      justify: cs.justifyContent || 'flex-start',
+      align: cs.alignItems || 'stretch'
+    };
+  }
+
   function walk(el) {
     const tag = el.tagName.toLowerCase();
     if (SKIP.has(tag)) return [];
@@ -377,37 +623,41 @@
     if (op === 0) return [];
     const hidden = cs.visibility !== 'visible';
     const r = el.getBoundingClientRect();
-    const x = r.left + scrollX, y = r.top + scrollY, w = r.width, h = r.height;
+    let x = r.left + scrollX, y = r.top + scrollY, w = r.width, h = r.height;
+
+    const isRootTag = tag === 'html' || tag === 'body';
+    if (tag === 'body') {
+      w = Math.max(w, el.scrollWidth, innerWidth);
+      h = Math.max(h, el.scrollHeight);
+    }
+
     const cls = el.classList && el.classList[0];
     const name = tag + (el.id ? '#' + el.id : cls ? '.' + cls : '');
+    const cleanName = cleanLayerName(el, tag);
 
     if (tag === 'svg') {
       if (hidden || w <= 0 || h <= 0) return [];
-      return [{ type: 'SVG', name: el.getAttribute('aria-label') || 'svg', x, y, w, h, svg: svgString(el, w, h), opacity: op, _z: zKey(cs) }];
+      return [{ type: 'SVG', name: el.getAttribute('aria-label') || 'svg', cleanName: 'Vector', x, y, w, h, svg: svgString(el, w, h), opacity: op, _z: zKey(cs), abs: cs.position === 'absolute' || cs.position === 'fixed' }];
     }
 
     const fills = hidden ? [] : bgFills(cs);
-    const bw = [px(cs.borderTopWidth), px(cs.borderRightWidth), px(cs.borderBottomWidth), px(cs.borderLeftWidth)];
-    const bs = [cs.borderTopStyle, cs.borderRightStyle, cs.borderBottomStyle, cs.borderLeftStyle];
-    const bc = [cs.borderTopColor, cs.borderRightColor, cs.borderBottomColor, cs.borderLeftColor];
-    for (let i = 0; i < 4; i++) if (bs[i] === 'none' || bs[i] === 'hidden') bw[i] = 0;
-    let stroke = null;
-    if (!hidden && bw.some(v => v > 0)) {
-      const idx = bw.findIndex(v => v > 0);
-      const col = parseColor(bc[idx]);
-      if (col) stroke = { w: bw, color: col, style: bs[idx] };
-    }
+    const stroke = strokeOf(cs, hidden);
     const shadows = hidden ? [] : parseShadows(cs.boxShadow);
-    const clip = ['hidden', 'clip', 'scroll', 'auto'].includes(cs.overflowX) || ['hidden', 'clip', 'scroll', 'auto'].includes(cs.overflowY);
+    const clipX = ['hidden', 'clip', 'scroll', 'auto'].includes(cs.overflowX);
+    const clipY = ['hidden', 'clip', 'scroll', 'auto'].includes(cs.overflowY);
+    const clip = isRootTag ? false : (clipY || (clipX && el.scrollHeight <= r.height + 2));
 
     const node = {
-      type: 'FRAME', name, x, y, w, h, fills, stroke, shadows, opacity: op,
-      clip, radius: radiusOf(cs, w, h), children: [], _z: zKey(cs)
+      type: 'FRAME', name, cleanName, x, y, w, h, fills, stroke, shadows, opacity: op,
+      clip, radius: radiusOf(cs, w, h), children: [], _z: zKey(cs),
+      abs: cs.position === 'absolute' || cs.position === 'fixed',
+      layout: isRootTag ? null : flexLayoutInfo(cs),
+      href: tag === 'a' ? nearestHref(el) : null
     };
 
     if (tag === 'img') {
       const src = el.currentSrc || el.src;
-      if (src && !hidden) { node.fills.push({ type: 'IMAGE', url: absUrl(src), mode: /contain|scale-down|none/.test(cs.objectFit) ? 'FIT' : 'FILL' }); node.isImgTag = true; pending.push(node); }
+      if (src && !hidden) { node.fills.push({ type: 'IMAGE', url: absUrl(src), mode: /contain|scale-down|none/.test(cs.objectFit) ? 'FIT' : 'FILL' }); node.isImgTag = true; node._imgEl = el; pending.push(node); }
     } else if (tag === 'canvas') {
       try { node.fills.push({ type: 'IMAGE', url: el.toDataURL('image/png'), mode: 'FILL' }); pending.push(node); } catch (e) {}
     } else if (tag === 'video') {
@@ -416,14 +666,22 @@
       const t = formText(el, cs, r);
       if (t) node.children.push(t);
     } else if (tag !== 'iframe') {
-      node.children = childrenOf(el);
+      if (!hidden && canMergeRichText(el)) {
+        const rt = buildRichText(el, cs);
+        if (rt) node.children.push(rt);
+      } else {
+        node.children = childrenOf(el);
+      }
     }
-    if (!hidden && tag !== 'img' && tag !== 'canvas' && tag !== 'video') {
+    if (!hidden && !isRootTag && tag !== 'img' && tag !== 'canvas' && tag !== 'video') {
       const hasKids = node.children.length > 0;
-      const beforeIcon = pseudoIconNode(el, '::before', cs, r, hasKids);
-      if (beforeIcon) node.children.unshift(beforeIcon);
-      const afterIcon = pseudoIconNode(el, '::after', cs, r, hasKids);
-      if (afterIcon) node.children.push(afterIcon);
+      const beforeNode = pseudoNode(el, '::before', cs, r, hasKids);
+      if (beforeNode) node.children.unshift(beforeNode);
+      const afterNode = pseudoNode(el, '::after', cs, r, hasKids);
+      if (afterNode) node.children.push(afterNode);
+      if (beforeNode || afterNode) {
+        node.children = node.children.map((n, i) => [n, i]).sort((a, b) => (a[0]._z || 0) - (b[0]._z || 0) || a[1] - b[1]).map(a => a[0]);
+      }
     }
     if (node.fills.some(f => f.type === 'IMAGE') && !pending.includes(node)) pending.push(node);
 
@@ -449,7 +707,19 @@
     return decodeURIComponent(body);
   }
 
-  async function loadImage(url) {
+  function tryDrawDomImg(el) {
+    try {
+      if (!el || !el.complete || !el.naturalWidth) return null;
+      let w = el.naturalWidth, h = el.naturalHeight;
+      const k = Math.min(1, 2048 / Math.max(w, h));
+      w = Math.max(1, Math.round(w * k)); h = Math.max(1, Math.round(h * k));
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      c.getContext('2d').drawImage(el, 0, 0, w, h);
+      return { mime: 'image/png', dataUrl: c.toDataURL('image/png') };
+    } catch (e) { return null; }
+  }
+
+  async function loadImage(url, domEl) {
     let mime, dataUrl;
     if (url.startsWith('data:')) {
       dataUrl = url; mime = (url.match(/^data:([^;,]+)/) || [, 'image/png'])[1];
@@ -459,8 +729,8 @@
       mime = blob.type;
     } else {
       const res = await chrome.runtime.sendMessage({ type: 'fetch', url });
-      if (!res || !res.ok) throw new Error('fetch failed');
-      dataUrl = res.dataUrl; mime = res.mime;
+      if (res && res.ok) { dataUrl = res.dataUrl; mime = res.mime; }
+      else { const fb = tryDrawDomImg(domEl); if (fb) return fb; throw new Error('fetch failed'); }
     }
     return { mime, dataUrl };
   }
@@ -469,26 +739,37 @@
     const img = new Image();
     await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = dataUrl; });
     let w = img.naturalWidth || 512, h = img.naturalHeight || 512;
-    const k = Math.min(1, 4096 / Math.max(w, h));
-    w = Math.round(w * k); h = Math.round(h * k);
+    const k = Math.min(1, 2048 / Math.max(w, h));
+    w = Math.max(1, Math.round(w * k)); h = Math.max(1, Math.round(h * k));
     const c = document.createElement('canvas'); c.width = w; c.height = h;
     c.getContext('2d').drawImage(img, 0, 0, w, h);
     return c.toDataURL('image/png');
   }
 
+  async function runPool(items, concurrency, fn) {
+    let idx = 0;
+    const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+      while (idx < items.length) { const cur = items[idx++]; await fn(cur); }
+    });
+    await Promise.all(workers);
+  }
+
   async function resolveImages() {
     const cache = new Map();
-    const get = url => {
-      if (!cache.has(url)) cache.set(url, loadImage(url).catch(() => null));
+    const get = (url, domEl) => {
+      if (!cache.has(url)) cache.set(url, loadImage(url, domEl).catch(() => null));
       return cache.get(url);
     };
-    await Promise.all(pending.map(async node => {
+    await runPool(pending, 6, async node => {
+      const domEl = node._imgEl;
+      delete node._imgEl;
       const out = [];
       for (const f of node.fills) {
         if (f.type !== 'IMAGE') { out.push(f); continue; }
-        const r = await get(f.url);
+        const r = await get(f.url, domEl);
         if (!r) { out.push({ type: 'SOLID', color: { r: 0.9, g: 0.9, b: 0.9, a: 1 } }); continue; }
-        if (r.mime === 'image/svg+xml' && node.isImgTag) {
+        const hasFrameStyle = node.stroke || (node.shadows && node.shadows.length) || (node.radius && node.radius.some(v => v > 0));
+        if (r.mime === 'image/svg+xml' && node.isImgTag && !hasFrameStyle) {
           try { node.type = 'SVG'; node.svg = fixSvg(decodeDataUrl(r.dataUrl), node.w, node.h); continue; } catch (e) { node.type = 'FRAME'; }
         }
         let data = r.dataUrl;
@@ -500,7 +781,7 @@
         out.push({ type: 'IMAGE', imageId: id, mode: f.mode });
       }
       node.fills = out;
-    }));
+    });
   }
 
   // ---------- captura ----------
@@ -509,7 +790,13 @@
       try {
         if (img.loading === 'lazy') img.loading = 'eager';
         const ds = img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || img.getAttribute('data-original');
-        if (ds && (!img.currentSrc || img.currentSrc.startsWith('data:image/svg'))) img.src = ds;
+        if (ds && (!img.currentSrc || img.currentSrc.startsWith('data:image/svg') || img.currentSrc.startsWith('data:image/gif'))) img.src = ds;
+      } catch (e) {}
+    }
+    for (const el of document.querySelectorAll('[data-bg],[data-background],[data-background-image],[data-lazy-bg]')) {
+      try {
+        const bg = el.getAttribute('data-bg') || el.getAttribute('data-background') || el.getAttribute('data-background-image') || el.getAttribute('data-lazy-bg');
+        if (bg && getComputedStyle(el).backgroundImage === 'none') el.style.backgroundImage = bg.startsWith('url(') ? bg : `url("${bg}")`;
       } catch (e) {}
     }
   }
@@ -519,15 +806,15 @@
     let y = 0, steps = 0;
     const step = Math.max(300, Math.round(innerHeight * 0.65));
     while (steps < 80) {
-      const maxH = document.documentElement.scrollHeight;
+      const maxH = Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0);
       window.scrollTo({ top: y, left: 0, behavior: 'instant' });
-      await sleep(220);
+      await sleep(200);
       if (y + innerHeight >= maxH) break;
       y += step;
       steps++;
     }
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
-    await sleep(500);
+    await sleep(450);
     forceEagerImages();
   }
 
@@ -543,10 +830,11 @@
     const root = list[0];
     if (isPage) {
       root.x = 0; root.y = 0;
-      root.w = Math.max(document.documentElement.scrollWidth, innerWidth);
-      root.h = document.documentElement.scrollHeight;
+      root.w = Math.max(document.documentElement.scrollWidth, document.body ? document.body.scrollWidth : 0, innerWidth);
+      root.h = Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0);
       root.clip = true;
       root.name = document.title || location.hostname;
+      root.cleanName = root.name;
       if (!root.fills.some(f => f.type === 'SOLID')) {
         const bodyBg = parseColor(getComputedStyle(document.body).backgroundColor);
         root.fills.unshift({ type: 'SOLID', color: bodyBg || { r: 1, g: 1, b: 1, a: 1 } });
