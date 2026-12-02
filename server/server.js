@@ -17,10 +17,10 @@ const API_TOKEN = (process.env.H2F_API_TOKEN || '').trim();
 const ALLOW_LOCAL_URLS = process.env.H2F_ALLOW_LOCAL_URLS === '1';
 const CAPTURE_PATH = path.join(__dirname, 'capture.js');
 
-const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
-const MAX_ZIP_FILES = 300;
-const MAX_ZIP_FILE_BYTES = 20 * 1024 * 1024;
-const MAX_ZIP_TOTAL_BYTES = 80 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+const MAX_ZIP_FILES = 1500;
+const MAX_ZIP_FILE_BYTES = 60 * 1024 * 1024;
+const MAX_ZIP_TOTAL_BYTES = 250 * 1024 * 1024;
 const MAX_CONCURRENT_CAPTURES = 2;
 let activeCaptures = 0;
 
@@ -391,7 +391,7 @@ function extractZipBuffer(buf, destDir) {
     else continue;
 
     totalBytes += fileData.length;
-    if (totalBytes > MAX_ZIP_TOTAL_BYTES) throw new Error('El contenido descomprimido del .zip excede el límite permitido (80 MB).');
+    if (totalBytes > MAX_ZIP_TOTAL_BYTES) throw new Error('El contenido descomprimido del .zip excede el límite permitido (250 MB).');
 
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
     fs.writeFileSync(outPath, fileData);
@@ -855,7 +855,7 @@ function readJsonBody(req) {
     let raw = '';
     req.on('data', chunk => {
       raw += chunk;
-      if (raw.length > 60 * 1024 * 1024) { reject(new Error('Archivo demasiado grande (máx. 60 MB)')); req.destroy(); }
+      if (raw.length > 150 * 1024 * 1024) { reject(new Error('Archivo demasiado grande (máx. 150 MB)')); req.destroy(); }
     });
     req.on('end', () => {
       try { resolve(raw ? JSON.parse(raw) : {}); } catch (e) { reject(new Error('JSON inválido')); }
