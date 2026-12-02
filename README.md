@@ -3,38 +3,47 @@
 > **Creado por Conexión Digital MM**  
 > **Versión:** 2.2 · Descarga libre · Código abierto para uso no comercial · **Prohibida su venta**
 
-Importa cualquier página web, archivo HTML/ZIP o código en vivo directamente a **Figma Desktop** como capas editables con **Auto Layout**, estilos locales y texto enriquecido — y conecta tu canvas de Figma con **agentes de IA mediante MCP** para generar, inspeccionar y editar diseños en tiempo real, ejecutando todo 100% en tu propia computadora, sin suscripciones ni límites.
+Importa cualquier página web, archivo local (`.html`, `.mhtml`, `.zip` / Google Stitch, `.json`) o código HTML/CSS en vivo directamente a **Figma Desktop** como capas editables con **Auto Layout**, estilos locales y texto enriquecido — y conecta tu canvas con **agentes de IA vía MCP** o mediante la **API REST local**, ejecutando todo 100% en tu computadora, sin suscripciones ni límites.
 
 ---
 
-## Novedades recientes (v2.1 – v2.2)
+## Las 5 pestañas del plugin de Figma
 
-- **Servidor MCP para Agentes IA (`server/mcp.js`):** conecta Claude Desktop, Antigravity, Cursor u otros clientes MCP directamente con Figma Desktop para:
-  - `check_figma_status` — verificar conexión entre el servidor local y el plugin en Figma.
-  - `import_html_to_figma` — renderizar código HTML/CSS e importarlo como capas editables.
-  - `import_url_to_figma` — capturar cualquier URL e importarla al canvas abierto.
-  - `list_figma_frames` — listar los frames y secciones existentes en la página actual de Figma.
-  - `get_frame_texts` — leer todas las capas de texto de un frame para inspeccionarlas o traducirlas.
-  - `edit_figma_nodes` — editar nodos directamente en Figma (reemplazar textos conservando fuentes/estilos, cambiar colores de relleno o texto, tamaño, posición, opacidad, visibilidad, renombrar o eliminar capas).
-- **Auto Layout con verificación de fidelidad al píxel:** convierte contenedores Flexbox a Auto Layout de Figma y revierte automáticamente cualquier caso donde elementos centrados o con márgenes se desplacen.
-- **Nuevas pestañas en el plugin:** **Desde URL**, **Archivo** (`.json`, `.html`, `.zip`), **Editor HTML/CSS** en vivo y **MCP / API**.
-- **Estilos locales, enlaces y mapeo de fuentes:** creación/reutilización de estilos de color y texto, hipervínculos nativos y asistente de reemplazo de fuentes faltantes al finalizar la importación.
-- **Motor de captura mejorado:** textos inline con rangos mixtos (`runs`), caché de imágenes, soporte de `-webkit-text-fill-color` y `-webkit-text-stroke`, corrección de fallbacks de `background-image`, recorte (`clipping`) preciso y **viewport por defecto en `1920px`** (escritorio).
+1. **`Web`** — Pega una o varias URLs (una por línea), elige viewports (`1920` por defecto, `1440`, `1024`, `768`, `390`), tema (`Claro` / `Oscuro`), cierre automático de cookies e importa directo al canvas.
+2. **`Archivo`** — Arrastra o selecciona archivos locales en formato:
+   - `.html` / `.htm`
+   - `.mhtml` / `.mht`
+   - `.zip` (web completa o exportaciones de **Google Stitch**)
+   - `.json` (capturas de la extensión de Chrome, o pegando el JSON directamente)
+3. **`Editor`** — Editor integrado dentro del plugin con campos separados de **HTML** y **CSS** (opcional) y botón **Crear en Figma** para prototipar o pegar código y convertirlo al instante en capas editables.
+4. **`MCP`** — Conecta Figma Desktop con tu asistente de IA para crear, inspeccionar y editar diseños en vivo:
+   - Estado de conexión en tiempo real + registro de actividad.
+   - Asistente **"Conectar a tu IA"** con configuración lista para copiar para **Antigravity**, **Claude Desktop**, **ChatGPT (Custom GPT Actions)**, **Cursor**, **VS Code**, **Windsurf**, **Cline**, **Continue**, **Zed**, **Roo Code**, **Claude Code**, **Codex CLI** y clientes MCP genéricos.
+   - **6 herramientas MCP:** `check_figma_status`, `import_html_to_figma`, `import_url_to_figma`, `list_figma_frames`, `get_frame_texts` y `edit_figma_nodes`.
+5. **`API`** — **API Local para Desarrolladores** lista para usar desde scripts, automatizaciones, ChatGPT Actions o cualquier app:
+   - `POST http://localhost:3939/api/send-to-figma` — envía HTML, CSS o URLs directo al canvas abierto.
+   - `POST http://localhost:3939/mcp` — endpoint JSON-RPC MCP sobre HTTP.
+   - `GET http://localhost:3939/openapi.json` — esquema OpenAPI listo para importar en ChatGPT Actions u otras herramientas.
+   - Incluye ejemplo **cURL** con botón de copiado en un clic.
+
+### Configuración de importación y mapeo de fuentes
+- **Opciones (icono de engranaje):** **Usar Auto Layout** (con verificación de fidelidad al píxel), **Crear estilos locales**, **Usar estilos locales existentes**, **Imágenes en alta resolución** (`2x` / hasta `4096px`), **Agregar hipervínculos** (`<a href>`) y **Nombres de capas HTML**.
+- **Mapeo de fuentes faltantes:** al terminar una importación, si alguna tipografía no está instalada en tu equipo, el plugin te permite sustituirla por cualquier fuente disponible en Figma con un clic.
 
 ---
 
 ## Estructura del proyecto
 
-- `figma-plugin/` → Plugin para **Figma Desktop** (pestañas **Desde URL**, **Archivo**, **Editor**, **MCP / API**, idioma **ES/EN**, **modo oscuro/claro**, Auto Layout, mapeo de fuentes y progreso circular con `%`).
+- `figma-plugin/` → Plugin para **Figma Desktop** (pestañas **Web**, **Archivo**, **Editor**, **MCP** y **API**, idioma **ES/EN**, **modo oscuro/claro**, Auto Layout, estilos locales, mapeo de fuentes y progreso circular con `%`).
 - `server/` → Servidor local en Node.js + Playwright (`server.js`), extractor DOM (`capture.js`) y puente MCP stdio (`mcp.js`).
-- `extension/` → Extensión de Chrome v2.0 (alternativa ideal para páginas con inicio de sesión o selección de un elemento puntual, con **ES/EN**, **modo oscuro/claro** y progreso circular).
+- `extension/` → Extensión de Chrome v2.0 (ideal para páginas con inicio de sesión o selección de un elemento puntual, con **ES/EN**, **modo oscuro/claro** y progreso circular).
 - `Iniciar servidor.command` (Mac) / `Iniciar servidor.bat` (Windows) → Lanzadores de doble clic para el servidor local (liberan automáticamente el puerto `3939` si había una instancia previa).
 - `PRD-MANUAL.md` y `MANUAL-HTML-to-Figma.pdf` → Manual completo y documento de producto (PRD).
 - `LICENSE` → Licencia de uso no comercial.
 
 ---
 
-## A. Importar desde Figma Desktop (recomendado)
+## A. Instalación y uso rápido
 
 ### 1. Requisitos previos
 - **Node.js** 18+ instalado ([nodejs.org](https://nodejs.org)).
@@ -50,21 +59,12 @@ Importa cualquier página web, archivo HTML/ZIP o código en vivo directamente a
   ```text
   Servidor listo en http://localhost:3939
   ```
-  **deja esa ventana abierta** mientras usas el plugin o el servidor MCP.
+  **deja esa ventana abierta** mientras usas el plugin, el servidor MCP o la API local.
 
 ### 3. Cargar el plugin en Figma Desktop (una sola vez)
 1. Abre **Figma Desktop**.
 2. Menú **Plugins → Development → Import plugin from manifest…**
 3. Selecciona `figma-plugin/manifest.json` *(asegúrate de elegir el de `figma-plugin/`, no el de `extension/`)*.
-
-### 4. Usar el plugin
-1. Abre **Plugins → Development → HTML to Figma (local)**.
-2. Verifica que arriba a la derecha diga **`servidor conectado`**.
-3. Elige el modo que necesites:
-   - **Desde URL:** pega una o varias URLs (una por línea), elige viewports (`1920` por defecto, `1440`, `1024`, `768`, `390`), tema (Claro / Oscuro) y pulsa **Importar**.
-   - **Archivo:** importa archivos `.json` (de la extensión), `.html` o `.zip` con sitios completos.
-   - **Editor:** pega código HTML + CSS directamente y envíalo al canvas.
-   - **MCP / API:** consulta el estado de conexión con agentes IA y copia la configuración lista para pegar.
 
 ### Variables de entorno útiles (opcional)
 - `H2F_CHANNEL=chrome` → Usa tu Google Chrome instalado en lugar del Chromium de Playwright.
@@ -74,10 +74,10 @@ Importa cualquier página web, archivo HTML/ZIP o código en vivo directamente a
 
 ---
 
-## B. Conectar con Agentes IA vía MCP (Antigravity, Claude Desktop, Cursor)
+## B. Conectar con Agentes IA vía MCP
 
-1. Inicia el servidor local (`Iniciar servidor.command` / `Iniciar servidor.bat`) y deja abierto el plugin **HTML to Figma (local)** en Figma Desktop.
-2. Agrega el servidor a tu `mcp_config.json` (ajustando la ruta real a `server/mcp.js`):
+1. Mantén activo el servidor local y abierto el plugin **HTML to Figma (local)** en Figma Desktop.
+2. En la pestaña **MCP** del plugin pulsa **Conectar a tu IA**, elige tu cliente y copia la configuración, o agrega manualmente en `mcp_config.json`:
 
 ```json
 {
@@ -92,15 +92,26 @@ Importa cualquier página web, archivo HTML/ZIP o código en vivo directamente a
 }
 ```
 
-3. Desde tu asistente IA ya podrás pedirle:
-   - Importar páginas web o crear secciones/componentes HTML + CSS directo en Figma.
-   - Listar frames de la página actual (`list_figma_frames`).
-   - Leer textos de cualquier frame para revisarlos o traducirlos (`get_frame_texts`).
-   - Editar textos, colores, tamaños, posiciones, visibilidad o eliminar capas en vivo (`edit_figma_nodes`).
+---
+
+## C. Uso de la API REST local (pestaña API)
+
+Con el servidor local y el plugin abiertos en Figma Desktop, puedes enviar diseños desde cualquier script o automatización:
+
+```bash
+curl -X POST http://localhost:3939/api/send-to-figma \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Hero","viewport":1920,"html":"<section style=\"padding:48px;background:#0f172a;color:#fff\"><h1>Hola Figma</h1></section>"}'
+```
+
+Endpoints disponibles:
+- `POST http://localhost:3939/api/send-to-figma`
+- `POST http://localhost:3939/mcp`
+- `GET http://localhost:3939/openapi.json`
 
 ---
 
-## C. Extensión de Chrome (para páginas con login o intranets)
+## D. Extensión de Chrome (para páginas con login o intranets)
 
 1. Abre `chrome://extensions`, activa **Modo de desarrollador** y haz clic en **Cargar descomprimida**.
 2. Selecciona la carpeta `extension/`.
@@ -112,12 +123,11 @@ Importa cualquier página web, archivo HTML/ZIP o código en vivo directamente a
 ## Límites conocidos
 
 ### Límites técnicos
-- **CSS parcialmente soportado:** los **iconos de fuentes web** en `::before`/`::after` (Font Awesome, Flaticon, ElementsKit, Elementor Icons) se capturan automáticamente como PNG transparente a 3×, y ya se soportan `-webkit-text-fill-color` y `-webkit-text-stroke`; aún no se soportan transformaciones complejas (`rotate`, `scale`, `skew`), `filter` / `backdrop-filter`, `mix-blend-mode` ni `text-shadow`.
+- **CSS parcialmente soportado:** los **iconos de fuentes web** en `::before`/`::after` (Font Awesome, Flaticon, ElementsKit, Elementor Icons) se capturan automáticamente como PNG transparente a 3×, y se soportan `-webkit-text-fill-color` y `-webkit-text-stroke`; aún no se soportan transformaciones complejas (`rotate`, `scale`, `skew`), `filter` / `backdrop-filter`, `mix-blend-mode` ni `text-shadow`.
 - **Auto Layout:** se aplica automáticamente en contenedores Flexbox; si un contenedor presenta riesgo de desplazamiento respecto al diseño original, el plugin mantiene posicionamiento absoluto fiel al píxel.
-- **Fuentes tipográficas:** si la web usa una fuente no instalada en tu equipo/Figma, el plugin la sustituye por **Inter**, te indica cuáles faltaron y ofrece mapeo/reemplazo de fuentes.
+- **Fuentes tipográficas:** si la web usa una fuente no instalada en tu equipo/Figma, el plugin la sustituye por **Inter** y abre el panel de **mapeo de fuentes** al finalizar.
 - **SVGs externos:** etiquetas `<use href>` que apunten a sprites externos no se resuelven.
-- **Protecciones anti-bot (Cloudflare, CAPTCHA, etc.):** pueden bloquear al servidor local en modo headless. Usa `HEADFUL=1` o la extensión de Chrome (Opción C).
-- **Páginas con inicio de sesión:** para páginas privadas usa la extensión de Chrome (Opción C).
+- **Protecciones anti-bot (Cloudflare, CAPTCHA, etc.):** usa `HEADFUL=1` o la extensión de Chrome (Opción D).
 - **Privacidad y seguridad:** el servidor solo escucha en `127.0.0.1` (tu propia máquina) y rechaza peticiones provenientes de sitios web externos.
 
 ### Límites de licencia y uso
