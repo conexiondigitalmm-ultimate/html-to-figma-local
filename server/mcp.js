@@ -116,6 +116,19 @@ const TOOLS = [
         }
       }
     }
+  },
+  {
+    name: 'extract_figma_components',
+    description: 'Extrae las secciones reales de un frame ya importado en Figma y las convierte en componentes separados (ComponentNode) + extrae su paleta de colores real directamente de las capas del frame.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        frameId: { type: 'string', description: 'ID del frame origen en Figma.' },
+        frameName: { type: 'string', description: 'Nombre parcial o exacto del frame origen.' },
+        includePalette: { type: 'boolean', description: 'Crear también el frame de paleta de colores real (por defecto true).' },
+        createStyles: { type: 'boolean', description: 'Crear estilos locales de color en Figma (por defecto true).' }
+      }
+    }
   }
 ];
 

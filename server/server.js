@@ -728,6 +728,19 @@ const MCP_TOOLS = [
         }
       }
     }
+  },
+  {
+    name: 'extract_figma_components',
+    description: 'Extrae las secciones reales de un frame ya importado en Figma y las convierte en componentes separados (ComponentNode) + extrae su paleta de colores real directamente de las capas del frame.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        frameId: { type: 'string', description: 'ID del frame origen en Figma (obtenido con list_figma_frames).' },
+        frameName: { type: 'string', description: 'Nombre parcial o exacto del frame origen.' },
+        includePalette: { type: 'boolean', description: 'Crear también el frame de paleta de colores extraída de las capas reales (por defecto true).' },
+        createStyles: { type: 'boolean', description: 'Crear estilos locales de color en Figma con los colores extraídos (por defecto true).' }
+      }
+    }
   }
 ];
 
@@ -787,6 +800,13 @@ async function handleMcpRpc(rpc) {
       }
       if (name === 'edit_figma_nodes') {
         const out = await enqueueCommandForFigma('edit_nodes', args);
+        return {
+          jsonrpc: '2.0', id,
+          result: { isError: out.ok === false, content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] }
+        };
+      }
+      if (name === 'extract_figma_components') {
+        const out = await enqueueCommandForFigma('extract_components', args);
         return {
           jsonrpc: '2.0', id,
           result: { isError: out.ok === false, content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] }

@@ -788,6 +788,231 @@ async function handleCanvasCommand(action, params) {
     };
   }
 
+  if (action === 'extract_components') {
+    const p = params || {};
+    const root = await findTargetRoot(p);
+    if (!root || root.type === 'PAGE') throw new Error('Indica un frame específico (frameId o frameName) para extraer sus componentes.');
+
+    const sections = [];
+    const WRAPPER_RX = /^(html|body|main|article|div#page|div#content|div\.site|div\.page-content|div\.elementor(\b|$)|div\.entry-content|div\.wp-site-blocks)/i;
+
+    function collectSections(node, depth) {
+      if (!node || node.visible === false) return;
+      const kids = ('children' in node && Array.isArray(node.children)) ? node.children.filter(c => c.visible !== false && c.width >= 80 && c.height >= 24) : [];
+      if (depth === 0) {
+        for (const k of kids) collectSections(k, depth + 1);
+        return;
+      }
+      const isWrapper = WRAPPER_RX.test(node.name || '') || (kids.length === 1 && depth < 6);
+      const isTallContainer = node.height > 1400 && kids.length >= 2 && depth < 5;
+      if ((isWrapper || isTallContainer) && kids.length > 0 && depth < 6) {
+        for (const k of kids) collectSections(k, depth + 1);
+        return;
+      }
+      if (node.width >= 300 && node.height >= 40) {
+        sections.push(node);
+      }
+    }
+
+    collectSections(root, 0);
+    // Ordenar por posición Y absoluta en el canvas
+    sections.sort((a, b) => {
+      const ay = a.absoluteTransform ? a.absoluteTransform[1][2] : a.y;
+      const by = b.absoluteTransform ? b.absoluteTransform[1][2] : b.y;
+      return ay - by;
+    });
+
+    if (!sections.length) throw new Error('No se encontraron secciones separables dentro del frame.');
+
+    const baseX = (root.x || 0) + (root.width || 1920) + 160;
+    let curY = root.y || 0;
+    const createdComponents = [];
+
+    for (let i = 0; i < sections.length; i++) {
+      const sec = sections[i];
+      const texts = collectTextNodes(sec, []).filter(t => t.visible !== false && (t.characters || '').trim().length > 1);
+      let label = sec.name || `Sección ${i + 1}`;
+      if (/header|nav/i.test(sec.name || '')) label = 'Header / Navbar';
+      else if (/footer/i.test(sec.name || '')) label = 'Footer';
+      else if (texts.length) {
+        const heading = texts.slice().sort((a, b) => ((typeof b.fontSize === 'number' ? b.fontSize : 0) - (typeof a.fontSize === 'number' ? a.fontSize : 0)))[0];
+        if (heading) label = heading.characters.replace(/\s+/g, ' ').trim().slice(0, 42);
+      }
+
+      const comp = figma.createComponent();
+      comp.name = `${String(i + 1).padStart(2, '0')} / ${label}`;
+      comp.resize(Math.max(sec.width, 1), Math.max(sec.height, 1));
+      comp.fills = [];
+      comp.clipsContent = !!sec.clipsContent;
+
+      const cloned = sec.clone();
+      comp.appendChild(cloned);
+      cloned.x = 0;
+      cloned.y = 0;
+
+      figma.currentPage.appendChild(comp);
+      comp.x = baseX;
+      comp.y = curY;
+      curY += comp.height + 90;
+
+      createdComponents.push({
+        id: comp.id,
+        name: comp.name,
+        width: Math.round(comp.width),
+        height: Math.round(comp.height)
+      });
+    }
+
+    // Extraer paleta de colores real desde los nodos del frame original
+    let paletteFrame = null;
+    if (p.includePalette !== false) {
+      const colorCounts = new Map();
+      function scanColors(node) {
+        if (!node || node.visible === false) return;
+        const collectPaints = paints => {
+          if (!Array.isArray(paints)) return;
+          for (const pt of paints) {
+            if (pt && pt.type === 'SOLID' && pt.visible !== false && (pt.opacity == null || pt.opacity >= 0.15) && pt.color) {
+              const hex = colorHex(pt.color);
+              const prev = colorCounts.get(hex);
+              colorCounts.set(hex, { color: pt.color, count: (prev ? prev.count : 0) + 1 });
+            }
+          }
+        };
+        if ('fills' in node) collectPaints(node.fills);
+        if ('strokes' in node) collectPaints(node.strokes);
+        if ('children' in node && Array.isArray(node.children)) {
+          for (const ch of node.children) scanColors(ch);
+        }
+      }
+      scanColors(root);
+
+      const palette = Array.from(colorCounts.entries())
+        .sort((a, b) => b[1].count - a[1].count)
+        .slice(0, 18);
+
+      if (palette.length) {
+        await tryLoad('Inter', ['Bold', 'SemiBold', 'Regular']);
+        const boldFont = (await tryLoad('Inter', ['Bold', 'SemiBold', 'Regular'])) || { family: 'Inter', style: 'Regular' };
+        const regFont = (await tryLoad('Inter', ['Regular'])) || boldFont;
+
+        const pf = figma.createFrame();
+        pf.name = `Paleta de Colores — ${root.name.slice(0, 36)}`;
+        pf.layoutMode = 'VERTICAL';
+        pf.primaryAxisSizingMode = 'AUTO';
+        pf.counterAxisSizingMode = 'FIXED';
+        pf.resize(1120, 100);
+        pf.paddingTop = 40; pf.paddingRight = 40; pf.paddingBottom = 40; pf.paddingLeft = 40;
+        pf.itemSpacing = 24;
+        pf.cornerRadius = 16;
+        pf.fills = [{ type: 'SOLID', color: { r: 0.97, g: 0.97, b: 0.97 } }];
+
+        const titleNode = figma.createText();
+        titleNode.fontName = boldFont;
+        titleNode.fontSize = 28;
+        titleNode.characters = `Paleta de Colores Real (${palette.length} colores)`;
+        titleNode.fills = [{ type: 'SOLID', color: { r: 0.1, g: 0.1, b: 0.1 } }];
+        pf.appendChild(titleNode);
+
+        const grid = figma.createFrame();
+        grid.name = 'Swatches';
+        grid.layoutMode = 'HORIZONTAL';
+        if ('layoutWrap' in grid) grid.layoutWrap = 'WRAP';
+        grid.primaryAxisSizingMode = 'FIXED';
+        grid.counterAxisSizingMode = 'AUTO';
+        grid.resize(1040, 100);
+        grid.itemSpacing = 16;
+        if ('counterAxisSpacing' in grid) grid.counterAxisSpacing = 16;
+        grid.fills = [];
+        pf.appendChild(grid);
+
+        const createdStyleNames = [];
+        for (const [hex, info] of palette) {
+          const card = figma.createFrame();
+          card.name = hex;
+          card.layoutMode = 'VERTICAL';
+          card.primaryAxisSizingMode = 'AUTO';
+          card.counterAxisSizingMode = 'FIXED';
+          card.resize(160, 100);
+          card.cornerRadius = 12;
+          card.clipsContent = true;
+          card.fills = [{ type: 'SOLID', color: { r: 1, g: 1, b: 1 } }];
+          card.strokes = [{ type: 'SOLID', color: { r: 0.87, g: 0.87, b: 0.87 } }];
+          card.strokeWeight = 1;
+
+          const swatch = figma.createFrame();
+          swatch.name = 'Color';
+          swatch.resize(160, 86);
+          swatch.fills = [{ type: 'SOLID', color: info.color }];
+          card.appendChild(swatch);
+
+          const meta = figma.createFrame();
+          meta.name = 'Info';
+          meta.layoutMode = 'VERTICAL';
+          meta.primaryAxisSizingMode = 'AUTO';
+          meta.counterAxisSizingMode = 'FIXED';
+          meta.resize(160, 48);
+          meta.paddingTop = 10; meta.paddingRight = 12; meta.paddingBottom = 10; meta.paddingLeft = 12;
+          meta.itemSpacing = 2;
+          meta.fills = [];
+
+          const hexTxt = figma.createText();
+          hexTxt.fontName = boldFont;
+          hexTxt.fontSize = 14;
+          hexTxt.characters = hex;
+          hexTxt.fills = [{ type: 'SOLID', color: { r: 0.1, g: 0.1, b: 0.1 } }];
+          meta.appendChild(hexTxt);
+
+          const cntTxt = figma.createText();
+          cntTxt.fontName = regFont;
+          cntTxt.fontSize = 11;
+          cntTxt.characters = `${info.count} usos`;
+          cntTxt.fills = [{ type: 'SOLID', color: { r: 0.42, g: 0.42, b: 0.42 } }];
+          meta.appendChild(cntTxt);
+
+          card.appendChild(meta);
+          grid.appendChild(card);
+
+          if (p.createStyles !== false) {
+            try {
+              const st = figma.createPaintStyle();
+              st.name = `Merinsa/${hex}`;
+              st.paints = [{ type: 'SOLID', color: info.color }];
+              createdStyleNames.push(st.name);
+            } catch (e) {}
+          }
+        }
+
+        figma.currentPage.appendChild(pf);
+        pf.x = baseX + Math.max(...createdComponents.map(c => c.width), 1200) + 140;
+        pf.y = root.y || 0;
+        paletteFrame = { id: pf.id, name: pf.name, colors: palette.map(([hex, info]) => ({ hex, count: info.count })), stylesCreated: createdStyleNames.length };
+      }
+    }
+
+    const allCreatedNodes = [];
+    for (const c of createdComponents) {
+      const n = await getNodeByIdCompat(c.id);
+      if (n) allCreatedNodes.push(n);
+    }
+    if (paletteFrame) {
+      const pn = await getNodeByIdCompat(paletteFrame.id);
+      if (pn) allCreatedNodes.push(pn);
+    }
+    if (allCreatedNodes.length) {
+      figma.currentPage.selection = allCreatedNodes;
+      figma.viewport.scrollAndZoomIntoView(allCreatedNodes);
+    }
+
+    return {
+      sourceId: root.id,
+      sourceName: root.name,
+      componentsCount: createdComponents.length,
+      components: createdComponents,
+      palette: paletteFrame
+    };
+  }
+
   throw new Error(`Acción no soportada: ${action}`);
 }
 
