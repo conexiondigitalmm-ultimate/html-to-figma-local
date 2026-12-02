@@ -505,6 +505,290 @@ async function replaceFonts(mapping) {
   return updated;
 }
 
+async function getNodeByIdCompat(id) {
+  if (!id) return null;
+  try {
+    return figma.getNodeByIdAsync ? await figma.getNodeByIdAsync(id) : figma.getNodeById(id);
+  } catch (e) {
+    return null;
+  }
+}
+
+async function loadAllFontsForTextNode(node) {
+  if (!node || node.type !== 'TEXT') return;
+  const len = node.characters.length;
+  if (len === 0) {
+    if (node.fontName && node.fontName !== figma.mixed) {
+      await figma.loadFontAsync(node.fontName);
+    } else {
+      await figma.loadFontAsync({ family: 'Inter', style: 'Regular' });
+    }
+    return;
+  }
+  if (node.fontName && node.fontName !== figma.mixed) {
+    await figma.loadFontAsync(node.fontName);
+    return;
+  }
+  if (typeof node.getRangeAllFontNames === 'function') {
+    const fonts = node.getRangeAllFontNames(0, len);
+    for (const f of fonts) await figma.loadFontAsync(f);
+    return;
+  }
+  const seen = new Set();
+  for (let i = 0; i < len; i++) {
+    const fn = node.getRangeFontName(i, i + 1);
+    if (fn && fn !== figma.mixed) {
+      const k = `${fn.family}|${fn.style}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        await figma.loadFontAsync(fn);
+      }
+    }
+  }
+}
+
+function parseHexColor(hex) {
+  const clean = String(hex || '').trim().replace(/^#/, '');
+  if (/^[0-9a-f]{3}$/i.test(clean)) {
+    return {
+      r: parseInt(clean[0] + clean[0], 16) / 255,
+      g: parseInt(clean[1] + clean[1], 16) / 255,
+      b: parseInt(clean[2] + clean[2], 16) / 255
+    };
+  }
+  if (/^[0-9a-f]{6}$/i.test(clean)) {
+    return {
+      r: parseInt(clean.slice(0, 2), 16) / 255,
+      g: parseInt(clean.slice(2, 4), 16) / 255,
+      b: parseInt(clean.slice(4, 6), 16) / 255
+    };
+  }
+  return null;
+}
+
+async function findTargetRoot(params) {
+  if (params && params.frameId) {
+    const byId = await getNodeByIdCompat(params.frameId);
+    if (!byId) throw new Error(`No se encontró ningún nodo con id "${params.frameId}".`);
+    return byId;
+  }
+  if (params && params.frameName) {
+    const needle = String(params.frameName).trim().toLowerCase();
+    const children = figma.currentPage.children || [];
+    const exact = children.find(c => (c.name || '').trim().toLowerCase() === needle);
+    if (exact) return exact;
+    const partial = children.find(c => (c.name || '').toLowerCase().includes(needle));
+    if (partial) return partial;
+    throw new Error(`No se encontró ningún frame que coincida con "${params.frameName}" en la página "${figma.currentPage.name}".`);
+  }
+  if (figma.currentPage.selection && figma.currentPage.selection.length === 1) {
+    return figma.currentPage.selection[0];
+  }
+  return figma.currentPage;
+}
+
+function collectTextNodes(root, out = []) {
+  if (!root) return out;
+  if (root.type === 'TEXT') out.push(root);
+  if ('children' in root && Array.isArray(root.children)) {
+    for (const child of root.children) collectTextNodes(child, out);
+  }
+  return out;
+}
+
+function escapeRegExp(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+async function handleCanvasCommand(action, params) {
+  if (action === 'list_frames') {
+    const selIds = new Set((figma.currentPage.selection || []).map(n => n.id));
+    const frames = (figma.currentPage.children || []).map(c => ({
+      id: c.id,
+      name: c.name,
+      type: c.type,
+      x: Math.round(c.x || 0),
+      y: Math.round(c.y || 0),
+      width: Math.round(c.width || 0),
+      height: Math.round(c.height || 0),
+      visible: c.visible !== false,
+      selected: selIds.has(c.id)
+    }));
+    return {
+      pageName: figma.currentPage.name,
+      selectionIds: Array.from(selIds),
+      frames
+    };
+  }
+
+  if (action === 'get_texts') {
+    const root = await findTargetRoot(params || {});
+    const allTexts = collectTextNodes(root, []);
+    const search = params && params.search ? String(params.search).toLowerCase() : '';
+    const limit = Math.min(500, Math.max(1, Number((params && params.limit) || 200)));
+    const filtered = [];
+    for (const t of allTexts) {
+      const txt = t.characters || '';
+      if (search && !txt.toLowerCase().includes(search) && !(t.name || '').toLowerCase().includes(search)) {
+        continue;
+      }
+      filtered.push({
+        id: t.id,
+        name: t.name,
+        text: txt,
+        parentName: t.parent ? t.parent.name : '',
+        x: Math.round(t.x || 0),
+        y: Math.round(t.y || 0),
+        width: Math.round(t.width || 0),
+        height: Math.round(t.height || 0),
+        fontSize: t.fontSize === figma.mixed ? 'mixed' : t.fontSize,
+        visible: t.visible !== false
+      });
+      if (filtered.length >= limit) break;
+    }
+    return {
+      targetId: root.id,
+      targetName: root.name,
+      totalTextNodes: allTexts.length,
+      returned: filtered.length,
+      texts: filtered
+    };
+  }
+
+  if (action === 'edit_nodes') {
+    const p = params || {};
+    const root = (p.frameId || p.frameName) ? await findTargetRoot(p) : figma.currentPage;
+    const updates = [];
+    const errors = [];
+
+    if (Array.isArray(p.textReplacements) && p.textReplacements.length) {
+      let cachedTexts = null;
+      const getTexts = () => {
+        if (!cachedTexts) cachedTexts = collectTextNodes(root, []);
+        return cachedTexts;
+      };
+
+      for (const rep of p.textReplacements) {
+        try {
+          const newVal = String(rep.replace == null ? '' : rep.replace);
+          if (rep.nodeId) {
+            const node = await getNodeByIdCompat(rep.nodeId);
+            if (!node || node.type !== 'TEXT') {
+              errors.push(`Nodo "${rep.nodeId}" no encontrado o no es TEXT.`);
+              continue;
+            }
+            const before = node.characters;
+            let after = newVal;
+            if (rep.find != null && rep.find !== '') {
+              const flags = rep.caseSensitive ? 'g' : 'gi';
+              after = before.replace(new RegExp(escapeRegExp(rep.find), flags), newVal);
+            }
+            if (after !== before) {
+              await loadAllFontsForTextNode(node);
+              node.characters = after;
+              updates.push({ id: node.id, name: node.name, before, after });
+            }
+          } else if (rep.find != null && rep.find !== '') {
+            const findStr = String(rep.find);
+            const caseSensitive = Boolean(rep.caseSensitive);
+            const exact = Boolean(rep.exact);
+            const texts = getTexts();
+            let matchedAny = false;
+            for (const node of texts) {
+              const before = node.characters;
+              let after = before;
+              if (exact) {
+                const a = caseSensitive ? before.trim() : before.trim().toLowerCase();
+                const b = caseSensitive ? findStr.trim() : findStr.trim().toLowerCase();
+                if (a === b) after = newVal;
+              } else {
+                const flags = caseSensitive ? 'g' : 'gi';
+                after = before.replace(new RegExp(escapeRegExp(findStr), flags), newVal);
+              }
+              if (after !== before) {
+                matchedAny = true;
+                await loadAllFontsForTextNode(node);
+                node.characters = after;
+                updates.push({ id: node.id, name: node.name, before, after });
+              }
+            }
+            if (!matchedAny) {
+              errors.push(`No se encontró texto "${findStr}" en "${root.name}".`);
+            }
+          }
+        } catch (e) {
+          errors.push(`Error en textReplacement: ${String(e && e.message || e)}`);
+        }
+      }
+    }
+
+    if (Array.isArray(p.styleUpdates) && p.styleUpdates.length) {
+      for (const su of p.styleUpdates) {
+        try {
+          const node = await getNodeByIdCompat(su.nodeId);
+          if (!node) {
+            errors.push(`Nodo "${su.nodeId}" no encontrado.`);
+            continue;
+          }
+          if (su.name != null) node.name = String(su.name);
+          if (typeof su.visible === 'boolean') node.visible = su.visible;
+          if (typeof su.opacity === 'number' && 'opacity' in node) node.opacity = Math.max(0, Math.min(1, su.opacity));
+          if (typeof su.x === 'number' && 'x' in node) node.x = su.x;
+          if (typeof su.y === 'number' && 'y' in node) node.y = su.y;
+          if ((typeof su.width === 'number' || typeof su.height === 'number') && typeof node.resize === 'function') {
+            node.resize(
+              Math.max(0.01, typeof su.width === 'number' ? su.width : node.width),
+              Math.max(0.01, typeof su.height === 'number' ? su.height : node.height)
+            );
+          }
+          const hex = su.textColorHex || su.fillHex;
+          if (hex && 'fills' in node) {
+            const c = parseHexColor(hex);
+            if (c) {
+              if (node.type === 'TEXT') await loadAllFontsForTextNode(node);
+              node.fills = [{ type: 'SOLID', color: c }];
+            }
+          }
+          if (typeof su.fontSize === 'number' && node.type === 'TEXT') {
+            await loadAllFontsForTextNode(node);
+            node.fontSize = su.fontSize;
+          }
+          updates.push({ id: node.id, name: node.name, styleUpdated: true });
+        } catch (e) {
+          errors.push(`Error en styleUpdate (${su.nodeId}): ${String(e && e.message || e)}`);
+        }
+      }
+    }
+
+    if (Array.isArray(p.deleteNodeIds) && p.deleteNodeIds.length) {
+      for (const delId of p.deleteNodeIds) {
+        try {
+          const node = await getNodeByIdCompat(delId);
+          if (node && typeof node.remove === 'function') {
+            const name = node.name;
+            node.remove();
+            updates.push({ id: delId, name, deleted: true });
+          } else {
+            errors.push(`Nodo "${delId}" no encontrado para eliminar.`);
+          }
+        } catch (e) {
+          errors.push(`Error eliminando "${delId}": ${String(e && e.message || e)}`);
+        }
+      }
+    }
+
+    return {
+      targetId: root.id,
+      targetName: root.name,
+      updatedCount: updates.length,
+      updates,
+      errors
+    };
+  }
+
+  throw new Error(`Acción no soportada: ${action}`);
+}
+
 figma.ui.onmessage = async msg => {
   if (msg.type === 'import') {
     try {
@@ -521,6 +805,13 @@ figma.ui.onmessage = async msg => {
       figma.ui.postMessage({ type: 'fonts-updated', reqId: msg.reqId, ok: true, count });
     } catch (e) {
       figma.ui.postMessage({ type: 'fonts-updated', reqId: msg.reqId, ok: false, message: String(e && e.message || e) });
+    }
+  } else if (msg.type === 'command') {
+    try {
+      const data = await handleCanvasCommand(msg.action, msg.params || {});
+      figma.ui.postMessage({ type: 'command-result', reqId: msg.reqId, ok: true, data });
+    } catch (e) {
+      figma.ui.postMessage({ type: 'command-result', reqId: msg.reqId, ok: false, message: String(e && e.message || e) });
     }
   }
 };

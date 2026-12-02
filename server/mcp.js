@@ -45,6 +45,76 @@ const TOOLS = [
     name: 'check_figma_status',
     description: 'Verifica si el servidor local y el plugin "HTML to Figma (local)" en Figma Desktop están conectados y listos para recibir diseños.',
     inputSchema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'list_figma_frames',
+    description: 'Lista los frames y plantillas ya existentes en la página actual de Figma Desktop (nombre, ID, tamaño y selección actual).',
+    inputSchema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'get_frame_texts',
+    description: 'Lee todas las capas de texto dentro de un frame existente en Figma (por frameName, frameId o selección actual) para poder inspeccionar o traducir su contenido.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        frameName: { type: 'string', description: 'Nombre (o parte del nombre) del frame en la página actual de Figma.' },
+        frameId: { type: 'string', description: 'ID exacto del frame en Figma (opcional, alternativa a frameName).' },
+        search: { type: 'string', description: 'Filtro opcional de texto (no distingue mayúsculas).' },
+        limit: { type: 'number', description: 'Máximo de nodos de texto a devolver (por defecto 200).' }
+      }
+    }
+  },
+  {
+    name: 'edit_figma_nodes',
+    description: 'Edita directamente capas dentro de una plantilla o frame ya existente en Figma Desktop: reemplaza textos (conservando estilos y fuentes), cambia colores, tamaños, nombres, posiciones, visibilidad o elimina nodos.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        frameName: { type: 'string', description: 'Nombre (o parte del nombre) del frame a modificar en Figma.' },
+        frameId: { type: 'string', description: 'ID exacto del frame en Figma (opcional).' },
+        textReplacements: {
+          type: 'array',
+          description: 'Lista de reemplazos de texto a aplicar.',
+          items: {
+            type: 'object',
+            properties: {
+              nodeId: { type: 'string', description: 'ID exacto del nodo TEXT (opcional; si se omite se busca por "find" dentro del frame).' },
+              find: { type: 'string', description: 'Texto a buscar (si nodeId se pasa sin find, reemplaza todo el texto del nodo).' },
+              replace: { type: 'string', description: 'Texto nuevo.' },
+              exact: { type: 'boolean', description: 'Si es true, solo reemplaza nodos cuyo texto completo coincida con "find".' },
+              caseSensitive: { type: 'boolean', description: 'Si es true, distingue mayúsculas y minúsculas.' }
+            },
+            required: ['replace']
+          }
+        },
+        styleUpdates: {
+          type: 'array',
+          description: 'Cambios visuales o de propiedades en nodos específicos por nodeId.',
+          items: {
+            type: 'object',
+            properties: {
+              nodeId: { type: 'string', description: 'ID del nodo a modificar.' },
+              name: { type: 'string', description: 'Nuevo nombre de la capa.' },
+              fillHex: { type: 'string', description: 'Color sólido de relleno en formato #RRGGBB.' },
+              textColorHex: { type: 'string', description: 'Color de texto en formato #RRGGBB.' },
+              fontSize: { type: 'number', description: 'Tamaño de fuente en px (solo nodos TEXT).' },
+              opacity: { type: 'number', description: 'Opacidad entre 0 y 1.' },
+              visible: { type: 'boolean', description: 'Mostrar u ocultar la capa.' },
+              x: { type: 'number', description: 'Nueva posición X.' },
+              y: { type: 'number', description: 'Nueva posición Y.' },
+              width: { type: 'number', description: 'Nuevo ancho.' },
+              height: { type: 'number', description: 'Nuevo alto.' }
+            },
+            required: ['nodeId']
+          }
+        },
+        deleteNodeIds: {
+          type: 'array',
+          description: 'IDs de nodos a eliminar del frame.',
+          items: { type: 'string' }
+        }
+      }
+    }
   }
 ];
 

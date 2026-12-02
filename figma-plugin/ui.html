@@ -822,6 +822,21 @@ async function pollBridge() {
     if (!d || !d.job) return;
     bridgeBusy = true;
     const job = d.job;
+    if (job.kind === 'command') {
+      const res = await postToFigma({
+        type: 'command',
+        action: job.action,
+        params: job.params || {}
+      });
+      await fetch(SERVER + '/bridge/ack', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: job.id, ok: res.ok, data: res.data || null, error: res.message || null })
+      }).catch(() => {});
+      const entry = document.createElement('div');
+      entry.textContent = `[${new Date().toLocaleTimeString()}] ${res.ok ? '✓' : '✖'} ${job.action}`;
+      $('mcpLog').prepend(entry);
+      return;
+    }
     showLoader('AI → ' + (job.source || 'Figma'));
     progressRange = { start: 20, end: 96 };
     setProgress(20, t('creating'));
@@ -888,7 +903,7 @@ onmessage = e => {
     const pct = progressRange.start + (progressRange.end - progressRange.start) * ratio;
     setProgress(pct, t('creating') + ' ' + (m.text || ''));
   }
-  if ((m.type === 'imported' || m.type === 'fonts-updated') && waiting[m.reqId]) {
+  if ((m.type === 'imported' || m.type === 'fonts-updated' || m.type === 'command-result') && waiting[m.reqId]) {
     waiting[m.reqId](m);
     delete waiting[m.reqId];
   }

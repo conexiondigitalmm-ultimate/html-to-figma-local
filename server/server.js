@@ -472,6 +472,47 @@ function enqueueForFigma(captureData, options = {}, waitMs = 25000) {
   });
 }
 
+function enqueueCommandForFigma(action, params = {}, waitMs = 25000) {
+  if (!isPluginConnected()) {
+    return Promise.resolve({
+      ok: false,
+      pluginConnected: false,
+      error: 'El plugin "HTML to Figma (local)" no está conectado en Figma Desktop. Ábrelo o recárgalo en Figma.'
+    });
+  }
+  const id = `cmd_${Date.now()}_${++jobSeq}`;
+  const job = {
+    id,
+    kind: 'command',
+    action,
+    params: params || {},
+    source: `CMD: ${action}`,
+    createdAt: Date.now()
+  };
+  figmaQueue.push(job);
+  if (figmaQueue.length > 30) figmaQueue.shift();
+
+  return new Promise(resolve => {
+    const timer = setTimeout(() => {
+      jobWaiters.delete(id);
+      resolve({
+        ok: false,
+        id,
+        pluginConnected: isPluginConnected(),
+        error: 'Tiempo de espera agotado esperando respuesta del plugin en Figma Desktop. Si acabas de actualizar el plugin, ciérralo y vuélvelo a abrir en Figma.'
+      });
+    }, waitMs);
+    jobWaiters.set(id, result => {
+      clearTimeout(timer);
+      if (result && result.ok === false) {
+        resolve({ ok: false, id, error: result.error || 'Error ejecutando comando en Figma.' });
+      } else {
+        resolve(Object.assign({ ok: true, id }, (result && result.data) || {}));
+      }
+    });
+  });
+}
+
 async function handleSendToFigma(body) {
   const viewports = body.viewports || (body.viewport ? [Number(body.viewport)] : [1440]);
   const themes = body.themes || (body.theme ? [String(body.theme)] : ['light']);
@@ -536,6 +577,76 @@ const MCP_TOOLS = [
     name: 'check_figma_status',
     description: 'Verifica si el servidor local y el plugin "HTML to Figma (local)" en Figma Desktop están conectados y listos para recibir diseños.',
     inputSchema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'list_figma_frames',
+    description: 'Lista los frames y plantillas ya existentes en la página actual de Figma Desktop (nombre, ID, tamaño y selección actual).',
+    inputSchema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'get_frame_texts',
+    description: 'Lee todas las capas de texto dentro de un frame existente en Figma (por frameName, frameId o selección actual) para poder inspeccionar o traducir su contenido.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        frameName: { type: 'string', description: 'Nombre (o parte del nombre) del frame en la página actual de Figma.' },
+        frameId: { type: 'string', description: 'ID exacto del frame en Figma (opcional, alternativa a frameName).' },
+        search: { type: 'string', description: 'Filtro opcional de texto (no distingue mayúsculas).' },
+        limit: { type: 'number', description: 'Máximo de nodos de texto a devolver (por defecto 200).' }
+      }
+    }
+  },
+  {
+    name: 'edit_figma_nodes',
+    description: 'Edita directamente capas dentro de una plantilla o frame ya existente en Figma Desktop: reemplaza textos (conservando estilos y fuentes), cambia colores, tamaños, nombres, posiciones, visibilidad o elimina nodos.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        frameName: { type: 'string', description: 'Nombre (o parte del nombre) del frame a modificar en Figma.' },
+        frameId: { type: 'string', description: 'ID exacto del frame en Figma (opcional).' },
+        textReplacements: {
+          type: 'array',
+          description: 'Lista de reemplazos de texto a aplicar.',
+          items: {
+            type: 'object',
+            properties: {
+              nodeId: { type: 'string', description: 'ID exacto del nodo TEXT (opcional; si se omite se busca por "find" dentro del frame).' },
+              find: { type: 'string', description: 'Texto a buscar (si nodeId se pasa sin find, reemplaza todo el texto del nodo).' },
+              replace: { type: 'string', description: 'Texto nuevo.' },
+              exact: { type: 'boolean', description: 'Si es true, solo reemplaza nodos cuyo texto completo coincida con "find".' },
+              caseSensitive: { type: 'boolean', description: 'Si es true, distingue mayúsculas y minúsculas.' }
+            },
+            required: ['replace']
+          }
+        },
+        styleUpdates: {
+          type: 'array',
+          description: 'Cambios visuales o de propiedades en nodos específicos por nodeId.',
+          items: {
+            type: 'object',
+            properties: {
+              nodeId: { type: 'string', description: 'ID del nodo a modificar.' },
+              name: { type: 'string', description: 'Nuevo nombre de la capa.' },
+              fillHex: { type: 'string', description: 'Color sólido de relleno en formato #RRGGBB.' },
+              textColorHex: { type: 'string', description: 'Color de texto en formato #RRGGBB.' },
+              fontSize: { type: 'number', description: 'Tamaño de fuente en px (solo nodos TEXT).' },
+              opacity: { type: 'number', description: 'Opacidad entre 0 y 1.' },
+              visible: { type: 'boolean', description: 'Mostrar u ocultar la capa.' },
+              x: { type: 'number', description: 'Nueva posición X.' },
+              y: { type: 'number', description: 'Nueva posición Y.' },
+              width: { type: 'number', description: 'Nuevo ancho.' },
+              height: { type: 'number', description: 'Nuevo alto.' }
+            },
+            required: ['nodeId']
+          }
+        },
+        deleteNodeIds: {
+          type: 'array',
+          description: 'IDs de nodos a eliminar del frame.',
+          items: { type: 'string' }
+        }
+      }
+    }
   }
 ];
 
@@ -577,6 +688,27 @@ async function handleMcpRpc(rpc) {
         return {
           jsonrpc: '2.0', id,
           result: { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] }
+        };
+      }
+      if (name === 'list_figma_frames') {
+        const out = await enqueueCommandForFigma('list_frames', args);
+        return {
+          jsonrpc: '2.0', id,
+          result: { isError: out.ok === false, content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] }
+        };
+      }
+      if (name === 'get_frame_texts') {
+        const out = await enqueueCommandForFigma('get_texts', args);
+        return {
+          jsonrpc: '2.0', id,
+          result: { isError: out.ok === false, content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] }
+        };
+      }
+      if (name === 'edit_figma_nodes') {
+        const out = await enqueueCommandForFigma('edit_nodes', args);
+        return {
+          jsonrpc: '2.0', id,
+          result: { isError: out.ok === false, content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] }
         };
       }
       return { jsonrpc: '2.0', id, error: { code: -32601, message: `Tool no encontrada: ${name}` } };
@@ -740,7 +872,7 @@ h1{margin:0 0 8px;font-size:18px;color:#065f46}p{margin:6px 0}code{background:#d
       const waiter = body.id && jobWaiters.get(body.id);
       if (waiter) {
         jobWaiters.delete(body.id);
-        waiter({ ok: body.ok !== false, missing: body.missing || [], error: body.error || null });
+        waiter({ ok: body.ok !== false, missing: body.missing || [], error: body.error || null, data: body.data });
       }
       return sendJson(res, 200, { ok: true }, origin);
     } catch (e) {
