@@ -796,16 +796,26 @@ async function handleCanvasCommand(action, params) {
     const sections = [];
     const WRAPPER_RX = /^(html|body|main|article|div#page|div#content|div\.site|div\.page-content|div\.elementor(\b|$)|div\.entry-content|div\.wp-site-blocks)/i;
 
+    function hasOwnVisuals(node) {
+      if ('fills' in node && Array.isArray(node.fills) && node.fills.some(f => f && f.visible !== false && (f.opacity == null || f.opacity > 0.02))) return true;
+      if ('strokes' in node && Array.isArray(node.strokes) && node.strokes.some(s => s && s.visible !== false)) return true;
+      return false;
+    }
+
     function collectSections(node, depth) {
       if (!node || node.visible === false) return;
-      const kids = ('children' in node && Array.isArray(node.children)) ? node.children.filter(c => c.visible !== false && c.width >= 80 && c.height >= 24) : [];
+      if (/^::(before|after)$/i.test(node.name || '')) return;
+      const kids = ('children' in node && Array.isArray(node.children))
+        ? node.children.filter(c => c.visible !== false && !/^::(before|after)$/i.test(c.name || '') && c.width >= 80 && c.height >= 24)
+        : [];
       if (depth === 0) {
         for (const k of kids) collectSections(k, depth + 1);
         return;
       }
-      const isWrapper = WRAPPER_RX.test(node.name || '') || (kids.length === 1 && depth < 6);
-      const isTallContainer = node.height > 1400 && kids.length >= 2 && depth < 5;
-      if ((isWrapper || isTallContainer) && kids.length > 0 && depth < 6) {
+      const isNamedWrapper = WRAPPER_RX.test(node.name || '');
+      const isTallMultiContainer = node.height > 1400 && kids.length >= 2 && depth < 5;
+      const isEmptySingleWrapper = kids.length === 1 && !hasOwnVisuals(node) && depth < 6;
+      if ((isNamedWrapper || isTallMultiContainer || isEmptySingleWrapper) && kids.length > 0 && depth < 6) {
         for (const k of kids) collectSections(k, depth + 1);
         return;
       }
