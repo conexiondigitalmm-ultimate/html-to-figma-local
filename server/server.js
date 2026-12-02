@@ -17,10 +17,13 @@ const API_TOKEN = (process.env.H2F_API_TOKEN || '').trim();
 const ALLOW_LOCAL_URLS = process.env.H2F_ALLOW_LOCAL_URLS === '1';
 const CAPTURE_PATH = path.join(__dirname, 'capture.js');
 
-const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
-const MAX_ZIP_FILES = 1500;
-const MAX_ZIP_FILE_BYTES = 60 * 1024 * 1024;
-const MAX_ZIP_TOTAL_BYTES = 250 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 30 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = 500 * 1024 * 1024;
+const MAX_ZIP_FILES = 5000;
+const MAX_ZIP_FILE_BYTES = 150 * 1024 * 1024;
+const MAX_ZIP_TOTAL_BYTES = 600 * 1024 * 1024;
+const MAX_ZIP_RATIO = 25;
+const SKIP_ZIP_EXT = /\.(psd|ai|sketch|fig|xd|mp4|mov|avi|mkv|zip|rar|7z|dmg|exe)$/i;
 const MAX_CONCURRENT_CAPTURES = 2;
 let activeCaptures = 0;
 
@@ -374,6 +377,7 @@ function extractZipBuffer(buf, destDir) {
     pos += 46 + nameLen + extraLen + commentLen;
 
     if (!name || name.includes('\0') || name.endsWith('/') || name.includes('__MACOSX/') || path.isAbsolute(name) || name.split(/[\\/]/).includes('..')) continue;
+    if (SKIP_ZIP_EXT.test(name)) continue;
     const outPath = path.resolve(destDir, name);
     if (!outPath.startsWith(rootResolved)) continue;
     if (uncompSize > MAX_ZIP_FILE_BYTES) throw new Error(`Archivo demasiado grande dentro del .zip: ${name}`);
@@ -391,7 +395,10 @@ function extractZipBuffer(buf, destDir) {
     else continue;
 
     totalBytes += fileData.length;
-    if (totalBytes > MAX_ZIP_TOTAL_BYTES) throw new Error('El contenido descomprimido del .zip excede el límite permitido (250 MB).');
+    if (totalBytes > MAX_ZIP_TOTAL_BYTES) throw new Error('El contenido descomprimido del .zip excede el límite permitido (600 MB).');
+    if (totalBytes > 50 * 1024 * 1024 && totalBytes > buf.length * MAX_ZIP_RATIO) {
+      throw new Error('Se detectó una relación de compresión sospechosa (posible ZIP bomb).');
+    }
 
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
     fs.writeFileSync(outPath, fileData);
@@ -855,7 +862,7 @@ function readJsonBody(req) {
     let raw = '';
     req.on('data', chunk => {
       raw += chunk;
-      if (raw.length > 150 * 1024 * 1024) { reject(new Error('Archivo demasiado grande (máx. 150 MB)')); req.destroy(); }
+      if (raw.length > MAX_UPLOAD_BYTES) { reject(new Error('Archivo demasiado grande (máx. 500 MB)')); req.destroy(); }
     });
     req.on('end', () => {
       try { resolve(raw ? JSON.parse(raw) : {}); } catch (e) { reject(new Error('JSON inválido')); }
