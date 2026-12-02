@@ -325,7 +325,7 @@ function tryApplyAutoLayout(fr, n, childPairs) {
   const flowChildren = childPairs.filter(p => !p.data.abs);
   if (flowChildren.length === 0) return;
 
-  // Verificar que los hijos en flujo no se superpongan significativamente (si se solapan, preservar coordenadas absolutas)
+  // Verificar que los hijos en flujo no se superpongan significativamente
   if (flowChildren.length > 1) {
     const horiz = n.layout.mode === 'HORIZONTAL';
     const sorted = flowChildren.slice().sort((a, b) => horiz ? (a.data.x - b.data.x) : (a.data.y - b.data.y));
@@ -336,9 +336,18 @@ function tryApplyAutoLayout(fr, n, childPairs) {
     }
   }
 
+  // Guardar posiciones y tamaños originales para verificar fidelidad pixel-a-pixel
+  const origW = fr.width, origH = fr.height;
+  const snap = childPairs.map(p => ({
+    node: p.node,
+    abs: !!p.data.abs,
+    x: p.node.x,
+    y: p.node.y,
+    w: p.node.width,
+    h: p.node.height
+  }));
+
   try {
-    const origW = fr.width, origH = fr.height;
-    const absPositions = childPairs.filter(p => p.data.abs).map(p => ({ node: p.node, x: p.node.x, y: p.node.y }));
     fr.layoutMode = n.layout.mode;
     fr.primaryAxisSizingMode = 'FIXED';
     fr.counterAxisSizingMode = 'FIXED';
@@ -351,17 +360,63 @@ function tryApplyAutoLayout(fr, n, childPairs) {
       fr.layoutWrap = 'WRAP';
       fr.counterAxisSpacing = Math.max(0, n.layout.counterGap || 0);
     }
-    fr.primaryAxisAlignItems = mapJustify(n.layout.justify);
-    fr.counterAxisAlignItems = mapAlign(n.layout.align);
-    for (const a of absPositions) {
-      try {
-        a.node.layoutPositioning = 'ABSOLUTE';
-        a.node.x = a.x;
-        a.node.y = a.y;
-      } catch (e) {}
+
+    // Detectar centrado por margin: auto en hijos verticales/horizontales
+    let counterAlign = mapAlign(n.layout.align);
+    let primaryAlign = mapJustify(n.layout.justify);
+    const flowSnaps = snap.filter(s => !s.abs);
+    if (n.layout.mode === 'VERTICAL' && flowSnaps.length > 0) {
+      const allCenteredX = flowSnaps.every(s => Math.abs((s.x + s.w / 2) - origW / 2) <= 6);
+      if (allCenteredX && flowSnaps.some(s => s.x > (n.layout.pad[3] || 0) + 12)) {
+        counterAlign = 'CENTER';
+      }
+    } else if (n.layout.mode === 'HORIZONTAL' && flowSnaps.length === 1) {
+      const s = flowSnaps[0];
+      if (Math.abs((s.x + s.w / 2) - origW / 2) <= 6 && s.x > (n.layout.pad[3] || 0) + 12) {
+        primaryAlign = 'CENTER';
+      }
+    }
+
+    fr.primaryAxisAlignItems = primaryAlign;
+    fr.counterAxisAlignItems = counterAlign;
+
+    for (const s of snap) {
+      if (s.abs) {
+        try {
+          s.node.layoutPositioning = 'ABSOLUTE';
+          s.node.x = s.x;
+          s.node.y = s.y;
+        } catch (e) {}
+      }
     }
     fr.resize(Math.max(origW, 0.01), Math.max(origH, 0.01));
-  } catch (e) {}
+
+    // Verificar si Auto Layout desplazó algún hijo más de 8px respecto a su posición real en el navegador
+    let drifted = false;
+    for (const s of flowSnaps) {
+      if (Math.abs(s.node.x - s.x) > 8 || Math.abs(s.node.y - s.y) > 8) {
+        drifted = true;
+        break;
+      }
+    }
+    if (drifted) {
+      fr.layoutMode = 'NONE';
+      fr.resize(Math.max(origW, 0.01), Math.max(origH, 0.01));
+      for (const s of snap) {
+        s.node.x = s.x;
+        s.node.y = s.y;
+      }
+    }
+  } catch (e) {
+    try {
+      fr.layoutMode = 'NONE';
+      fr.resize(Math.max(origW, 0.01), Math.max(origH, 0.01));
+      for (const s of snap) {
+        s.node.x = s.x;
+        s.node.y = s.y;
+      }
+    } catch (e2) {}
+  }
 }
 
 async function build(n, parent, parentAbs) {
